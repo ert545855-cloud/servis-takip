@@ -208,8 +208,8 @@ async function purgeTrash() {
    Oturumlar ve telefon bildirim abonelikleri taşınmaz: yeni adreste herkes bir kez yeniden giriş yapar. */
 const COPY_TABLES = ['users', 'docs', 'files', 'meta', 'trash', 'chat_channels', 'chat_messages', 'chat_reads', 'chat_prefs', 'games', 'game_scores'];
 async function migrateFromOld() {
-  const oldUrl = process.env.OLD_DATABASE_URL;
-  if (!oldUrl) return;
+  const oldUrl = String(process.env.OLD_DATABASE_URL || '').trim();
+  if (!oldUrl || /^(-|0|yok|off|none)$/i.test(oldUrl)) return;
   const cnt = await pool.query('SELECT count(*)::int AS n FROM docs');
   if (cnt.rows[0].n > 0) return;
   await chat.migrate();
@@ -1072,7 +1072,7 @@ app.post('/api/backup/send', wrap(auth), isAdmin, wrap(async (req, res) => {
 app.post('/api/backup/restore', express.json({ limit: '25mb' }), wrap(auth), isAdmin, wrap(async (req, res) => {
   const d = req.body && req.body.data;
   if (!d || typeof d !== 'object') return res.status(400).json({ error: 'Geçersiz yedek dosyası' });
-  let n = 0;
+  let n = 0, nu = 0;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -1085,10 +1085,26 @@ app.post('/api/backup/restore', express.json({ limit: '25mb' }), wrap(auth), isA
         n++;
       }
     }
+    /* yedekteki kullanıcılar: olmayanlar şifresiz eklenir (yedekte şifre yok); yönetici Kullanıcılar ekranından şifre verir */
+    if (Array.isArray(req.body.users)) {
+      for (const u of req.body.users) {
+        if (!u || !validId(u.id)) continue;
+        const username = String(u.username || '').trim().toLowerCase();
+        if (!/^[a-z0-9._@+-]{3,64}$/.test(username)) continue;
+        const email = u.email && validEmail(String(u.email).toLowerCase()) ? String(u.email).toLowerCase() : null;
+        const r = await client.query(`INSERT INTO users (id, username, name, pass, role, email, email_verified, status, branch, phone, created_at)
+          SELECT $1,$2,$3,'yok$',$4,$5,true,$6,$7,$8,COALESCE($9::timestamptz, now())
+          WHERE NOT EXISTS (SELECT 1 FROM users WHERE id = $1 OR username = $2 OR ($5::text IS NOT NULL AND email = $5))`,
+          [u.id, username, String(u.name || username).slice(0, 120), ROLES.has(u.role) ? u.role : 'user', email,
+            ['active', 'pending', 'disabled'].includes(u.status) ? u.status : 'active', u.branch || null, u.phone || null, u.created_at || null]);
+        nu += r.rowCount;
+      }
+    }
     await client.query('COMMIT');
   } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+  if (nu) sessFlush();
   broadcast({ type: 'reload' });
-  res.json({ ok: true, restored: n });
+  res.json({ ok: true, restored: n, users: nu });
 }));
 
 /* dosyalar */

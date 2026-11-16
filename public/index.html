@@ -3560,7 +3560,7 @@ document.addEventListener('submit',async e=>{if(e.target.id!=='bk-form')return;e
 document.addEventListener('click',async e=>{const a=e.target.closest('[data-act]');if(!a)return;
   if(a.dataset.act==='bk-send'){a.disabled=true;try{const r=await call('POST','/api/backup/send');toast(r&&r.ok?'Yedek e-postayla gönderildi':'Yedek gönderilemedi. Yedek veya rapor alıcısını kaydettiğinizden emin olun.')}catch(err){toast(errMsg(err))}finally{a.disabled=false}}
   if(a.dataset.act==='bk-restore'&&bkData){if(!a.classList.contains('armed')){a.classList.add('armed');a.textContent='Emin misiniz? Tekrar basın';return}
-    a.disabled=true;try{const r=await call('POST','/api/backup/restore',{data:bkData.data});bkData=null;$('bk-confirm').innerHTML='';toast(r.restored+' kayıt geri yüklendi');await loadAll(true)}catch(err){toast(errMsg(err));a.disabled=false}}
+    a.disabled=true;try{const r=await call('POST','/api/backup/restore',{data:bkData.data,users:bkData.users||[]});bkData=null;$('bk-confirm').innerHTML='';toast(r.restored+' kayıt geri yüklendi'+(r.users?' · '+r.users+' kullanıcı eklendi: şifrelerini Kullanıcılar ekranından verin':''));await loadAll(true)}catch(err){toast(errMsg(err));a.disabled=false}}
 });
 document.addEventListener('change',async e=>{if(e.target.id!=='bk-file')return;const f=e.target.files&&e.target.files[0];if(!f)return;
   try{const j=JSON.parse(await f.text());if(!j||!j.data)throw 0;bkData=j;const c=Object.entries(j.data).map(([k,v])=>Array.isArray(v)?v.length:0).reduce((a,b)=>a+b,0);
