@@ -88,6 +88,7 @@ addCol('users', 'phone', 'TEXT');
 addCol('users', 'approved_by', 'TEXT');
 addCol('users', 'approved_at', 'INTEGER');
 addCol('users', 'note', 'TEXT');
+addCol('users', 'location_id', 'TEXT');
 db.exec(`CREATE TABLE IF NOT EXISTS tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, expires_at INTEGER NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(lower(email)) WHERE email IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_products_code ON products(code);
@@ -103,6 +104,7 @@ CREATE TABLE IF NOT EXISTS stock_moves (
   id INTEGER PRIMARY KEY AUTOINCREMENT, location_id TEXT NOT NULL, barcode TEXT NOT NULL, qty REAL NOT NULL, kind TEXT NOT NULL, ref_id TEXT, user_id TEXT, at INTEGER NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_moves_loc ON stock_moves(location_id, at);
 CREATE TABLE IF NOT EXISTS day_closes (day TEXT PRIMARY KEY, at INTEGER NOT NULL, summary TEXT, mailed INTEGER NOT NULL DEFAULT 0);`);
+addCol('delivery_items', 'location_id', 'TEXT');
 
 /* ---------------- yardımcılar ---------------- */
 const now = () => Date.now();
@@ -122,7 +124,7 @@ const round3 = n => Math.round(n * 1000) / 1000;
 const trUpper = s => String(s || '').toLocaleUpperCase('tr-TR');
 /* madde kodu: tek harf (K, Ş, E, Z, R, B, M…) ve 5–9 rakam, örn. M0046369 */
 const isItemCode = s => /^[A-Za-zÇĞİÖŞÜçğıöşü]{1,3}\d{5,9}$/.test(String(s || ''));
-const pub = u => u && ({ id: u.id, username: u.username, name: u.name, email: u.email || '', phone: u.phone || '', role: u.role, active: !!u.active, status: u.status || (u.active ? 'active' : 'disabled'), note: u.note || '', created_at: u.created_at });
+const pub = u => u && ({ id: u.id, username: u.username, name: u.name, email: u.email || '', phone: u.phone || '', role: u.role, active: !!u.active, status: u.status || (u.active ? 'active' : 'disabled'), note: u.note || '', location_id: u.location_id || '', created_at: u.created_at });
 /* yönetici e-postası: bu adresle kayıt olan hesap onay beklemeden yönetici olur */
 const ADMIN_EMAIL = String(process.env.ADMIN_EMAIL || 'basemirhan28@gmail.com').trim().toLowerCase();
 function trTime(ms) {
@@ -335,7 +337,9 @@ app.patch('/api/me', json('10kb'), wrap(auth), wrap((req, res) => {
   const name = str(req.body.name, 80); const email = str(req.body.email, 190).toLowerCase();
   if (!name) return res.status(400).json({ error: 'Ad boş olamaz' });
   if (email && !validEmail(email)) return res.status(400).json({ error: 'E-posta adresi geçersiz' });
-  run('UPDATE users SET name = ?, email = ? WHERE id = ?', name, email || null, req.user.id); SESS.clear();
+  run('UPDATE users SET name = ?, email = ? WHERE id = ?', name, email || null, req.user.id);
+  if (req.body.location_id !== undefined) run('UPDATE users SET location_id = ? WHERE id = ?', req.body.location_id && one('SELECT 1 x FROM locations WHERE id = ?', req.body.location_id) ? req.body.location_id : null, req.user.id);
+  SESS.clear();
   const u = one('SELECT * FROM users WHERE id = ?', req.user.id); broadcast({ type: 'user', user: pub(u) });
   res.json({ me: pub(u) });
 }));
@@ -411,6 +415,7 @@ app.patch('/api/users/:id', json('10kb'), wrap(auth), isAdmin, wrap((req, res) =
   if (b.name !== undefined) { upd.name = str(b.name, 80); if (!upd.name) return res.status(400).json({ error: 'Ad boş olamaz' }); }
   if (b.email !== undefined) { const e = str(b.email, 190).toLowerCase(); if (e && !validEmail(e)) return res.status(400).json({ error: 'E-posta adresi geçersiz' }); upd.email = e || null; }
   if (b.role !== undefined) upd.role = b.role === 'admin' ? 'admin' : 'user';
+  if (b.location_id !== undefined) upd.location_id = b.location_id && one('SELECT 1 x FROM locations WHERE id = ?', b.location_id) ? b.location_id : null;
   if (b.active !== undefined) { upd.active = b.active ? 1 : 0; upd.status = b.active ? 'active' : 'disabled'; }
   if (b.password) { if (String(b.password).length < 6) return res.status(400).json({ error: 'Şifre en az 6 karakter olmalı' }); upd.pass = hashPass(b.password); }
   if ((u.id === req.user.id || (u.email || '').toLowerCase() === ADMIN_EMAIL) && (upd.role === 'user' || upd.active === 0)) return res.status(400).json({ error: 'Bu hesabın yönetici yetkisi kaldırılamaz' });
@@ -883,6 +888,32 @@ function stockRows(locId) {
   rows.sort((a, b) => (a.name || '~').localeCompare(b.name || '~', 'tr'));
   return { rows, base: base ? { id: base.id, closed_at: base.closed_at, ...(one('SELECT no, name FROM counts WHERE id = ?', base.id) || {}) } : null };
 }
+function stockOfIn(locId, bc) {
+  const base = one("SELECT id, closed_at FROM counts WHERE location_id = ? AND status = 'tamamlandi' ORDER BY closed_at DESC LIMIT 1", locId);
+  const counted = base ? ((one('SELECT qty FROM count_items WHERE count_id = ? AND barcode = ?', base.id, bc) || {}).qty || 0) : 0;
+  const mv = one('SELECT COALESCE(SUM(qty),0) q FROM stock_moves WHERE location_id = ? AND barcode = ? AND at > ?', locId, bc, base ? base.closed_at : 0).q;
+  return { counted: !!base, qty: round3(counted + mv) };
+}
+/* teslimde lokasyon seçilmez: kullanıcının lokasyonu, tek lokasyon varsa o, yoksa ürünün en çok bulunduğu lokasyon */
+function resolveLoc(user, bc) {
+  if (user.location_id && one('SELECT 1 x FROM locations WHERE id = ? AND active = 1', user.location_id)) return user.location_id;
+  const locs = all('SELECT id FROM locations WHERE active = 1 ORDER BY created_at');
+  if (!locs.length) return null; if (locs.length === 1) return locs[0].id;
+  let best = null;
+  for (const l of locs) { const s = stockOfIn(l.id, bc); if (s.counted && (!best || s.qty > best.qty)) best = { id: l.id, qty: s.qty }; }
+  return best ? best.id : locs[0].id;
+}
+app.post('/api/stock/lookup', json('100kb'), wrap(auth), wrap((req, res) => {
+  const out = [];
+  for (const raw of (Array.isArray(req.body.barcodes) ? req.body.barcodes.slice(0, 300) : [])) {
+    let bc = normCode(raw); if (!bc) continue;
+    if (isItemCode(bc) && !one('SELECT 1 x FROM products WHERE barcode = ?', bc)) { const p = one('SELECT barcode FROM products WHERE upper(code) = ?', trUpper(bc)); if (p) bc = p.barcode; }
+    const loc = resolveLoc(req.user, bc); if (!loc) { out.push({ barcode: raw, qty: null }); continue; }
+    const st = stockOfIn(loc, bc); const l = one('SELECT name FROM locations WHERE id = ?', loc);
+    out.push({ barcode: raw, resolved: bc, location_id: loc, location_name: l ? l.name : '', qty: st.qty });
+  }
+  res.json({ rows: out });
+}));
 app.get('/api/stock', wrap(auth), wrap((req, res) => {
   const loc = one('SELECT * FROM locations WHERE id = ?', String(req.query.location || '')); if (!loc) return res.status(400).json({ error: 'Lokasyon seçin' });
   res.json({ location: { id: loc.id, name: loc.name }, ...stockRows(loc.id), at: now() });
@@ -891,12 +922,12 @@ function deliveryRows(where = '', ...p) {
   return all(`SELECT d.*, l.name location_name, u.name user_name, (SELECT COUNT(*) FROM delivery_items i WHERE i.delivery_id = d.id) lines,
     (SELECT COALESCE(SUM(qty),0) FROM delivery_items i WHERE i.delivery_id = d.id) total FROM deliveries d LEFT JOIN locations l ON l.id = d.location_id LEFT JOIN users u ON u.id = d.user_id ${where} ORDER BY d.at DESC`, ...p);
 }
-const deliveryOut = id => { const d = deliveryRows('WHERE d.id = ?', id)[0]; if (!d) return null; d.items = all('SELECT barcode, code, name, qty FROM delivery_items WHERE delivery_id = ? ORDER BY id', id); return d; };
+const deliveryOut = id => { const d = deliveryRows('WHERE d.id = ?', id)[0]; if (!d) return null; d.items = all('SELECT i.barcode, i.code, i.name, i.qty, l.name location_name FROM delivery_items i LEFT JOIN locations l ON l.id = i.location_id WHERE i.delivery_id = ? ORDER BY i.id', id); return d; };
 /* elden teslim: aynı cid ikinci kez gelirse (çevrimdışı tekrar gönderim) yeni kayıt açılmaz */
 function createDelivery(user, b) {
   const cid = str(b.cid, 60) || newId();
   const ex = one('SELECT id FROM deliveries WHERE cid = ?', cid); if (ex) return { dup: true, delivery: deliveryOut(ex.id) };
-  const loc = one('SELECT * FROM locations WHERE id = ?', b.location_id); if (!loc) throw Object.assign(new Error('Lokasyon bulunamadı'), { status: 400 });
+  if (!one('SELECT 1 x FROM locations WHERE active = 1')) throw Object.assign(new Error('Önce bir lokasyon oluşturun'), { status: 400 });
   const merged = new Map();
   for (const it of Array.isArray(b.items) ? b.items.slice(0, 500) : []) {
     let bc = normCode(it.barcode); if (!bc) continue;
@@ -910,13 +941,16 @@ function createDelivery(user, b) {
   const offline = at < t - 2 * 60e3 ? 1 : 0; // 2 dakikadan eski: telefonda bekleyip sonradan aktarılmış
   return tx(() => {
     const id = newId(); const no = one('SELECT COALESCE(MAX(no), 0) + 1 n FROM deliveries').n;
+    for (const it of merged.values()) it.loc = resolveLoc(user, it.barcode);
+    const locs = [...new Set([...merged.values()].map(it => it.loc))];
     run('INSERT INTO deliveries(id, no, cid, location_id, customer, phone, note, status, user_id, at, synced_at, offline) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-      id, no, cid, loc.id, str(b.customer, 120) || null, str(b.phone, 30) || null, str(b.note, 500) || null, 'tamam', user.id, at, t, offline);
+      id, no, cid, locs.length === 1 ? locs[0] : null, str(b.customer, 120) || null, str(b.phone, 30) || null, str(b.note, 500) || null, 'tamam', user.id, at, t, offline);
     for (const it of merged.values()) {
       const p = one('SELECT name, code FROM products WHERE barcode = ?', it.barcode) || {};
       if (!p.name && it.name) upsertProduct({ barcode: it.barcode, name: it.name, code: it.code }, false);
-      run('INSERT INTO delivery_items(delivery_id, barcode, code, name, qty) VALUES(?,?,?,?,?)', id, it.barcode, p.code || it.code || null, p.name || it.name || '', it.qty);
-      run('INSERT INTO stock_moves(location_id, barcode, qty, kind, ref_id, user_id, at, created_at) VALUES(?,?,?,?,?,?,?,?)', loc.id, it.barcode, -it.qty, 'elden_teslim', id, user.id, at, t);
+      run('INSERT INTO delivery_items(delivery_id, barcode, code, name, qty, location_id) VALUES(?,?,?,?,?,?)', id, it.barcode, p.code || it.code || null, p.name || it.name || '', it.qty, it.loc);
+      // elden teslim stoğu yalnızca azaltır
+      run('INSERT INTO stock_moves(location_id, barcode, qty, kind, ref_id, user_id, at, created_at) VALUES(?,?,?,?,?,?,?,?)', it.loc, it.barcode, -it.qty, 'elden_teslim', id, user.id, at, t);
     }
     return { delivery: deliveryOut(id) };
   });
@@ -934,36 +968,42 @@ app.post('/api/deliveries/batch', json('2mb'), wrap(auth), wrap((req, res) => {
   }
   res.json({ results: out });
 }));
-app.get('/api/deliveries', wrap(auth), wrap((req, res) => {
+function deliveryFilter(req) {
   const w = []; const p = [];
-  if (req.query.location && validId(req.query.location)) { w.push('d.location_id = ?'); p.push(req.query.location); }
+  const uid = req.user.role === 'admin' ? (validId(req.query.user || '') ? req.query.user : '') : req.user.id; // kullanıcı yalnız kendi teslimlerini görür
+  if (uid) { w.push('d.user_id = ?'); p.push(uid); }
   const from = num(req.query.from, 0), to = num(req.query.to, 0);
   if (from) { w.push('d.at >= ?'); p.push(from); } if (to) { w.push('d.at < ?'); p.push(to); }
-  const rows = deliveryRows(w.length ? 'WHERE ' + w.join(' AND ') : '', ...p).slice(0, 500);
-  res.json({ deliveries: rows });
+  const q = str(req.query.q, 80);
+  if (q) { w.push('d.id IN (SELECT delivery_id FROM delivery_items WHERE barcode LIKE ? OR name LIKE ? OR code LIKE ?)'); p.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+  return [w.length ? 'WHERE ' + w.join(' AND ') : '', p];
+}
+const withItems = d => ({ ...d, items: all('SELECT i.barcode, i.code, i.name, i.qty, l.name location_name FROM delivery_items i LEFT JOIN locations l ON l.id = i.location_id WHERE i.delivery_id = ? ORDER BY i.id', d.id) });
+app.get('/api/deliveries', wrap(auth), wrap((req, res) => {
+  const [w, p] = deliveryFilter(req);
+  res.json({ deliveries: deliveryRows(w, ...p).slice(0, 500).map(withItems) });
 }));
-app.get('/api/deliveries/:id', wrap(auth), wrap((req, res) => { const d = deliveryOut(req.params.id); if (!d) return res.status(404).json({ error: 'Teslim bulunamadı' }); res.json({ delivery: d }); }));
-app.post('/api/deliveries/:id/cancel', wrap(auth), isAdmin, wrap((req, res) => {
-  const d = one('SELECT * FROM deliveries WHERE id = ?', req.params.id); if (!d) return res.status(404).json({ error: 'Teslim bulunamadı' });
-  if (d.status === 'iptal') return res.status(409).json({ error: 'Bu teslim zaten iptal edilmiş' });
-  tx(() => {
-    run("UPDATE deliveries SET status = 'iptal', cancelled_by = ?, cancelled_at = ? WHERE id = ?", req.user.id, now(), d.id);
-    // iade hareketi teslimle aynı zamana yazılır: stok, teslimden önceki haline döner
-    for (const it of all('SELECT * FROM delivery_items WHERE delivery_id = ?', d.id)) run('INSERT INTO stock_moves(location_id, barcode, qty, kind, ref_id, user_id, at, created_at) VALUES(?,?,?,?,?,?,?,?)', d.location_id, it.barcode, it.qty, 'teslim_iptal', d.id, req.user.id, d.at, now());
-  });
-  const out = deliveryOut(d.id); broadcast({ type: 'delivery', delivery: out }); res.json({ delivery: out });
-}));
+/* kişi bazında: kim hangi üründen ne kadar teslim etti */
+function deliverySummary(w, p) {
+  return all(`SELECT u.id user_id, u.name user_name, i.barcode, MAX(i.code) code, MAX(i.name) name, SUM(i.qty) qty, COUNT(DISTINCT d.id) deliveries
+    FROM delivery_items i JOIN deliveries d ON d.id = i.delivery_id LEFT JOIN users u ON u.id = d.user_id ${w ? w + " AND d.status = 'tamam'" : "WHERE d.status = 'tamam'"}
+    GROUP BY u.id, i.barcode ORDER BY u.name COLLATE NOCASE, qty DESC`, ...p).map(r => ({ ...r, qty: round3(r.qty) }));
+}
+app.get('/api/deliveries/summary', wrap(auth), wrap((req, res) => { const [w, p] = deliveryFilter(req); res.json({ rows: deliverySummary(w, p) }); }));
+app.get('/api/deliveries/:id', wrap(auth), wrap((req, res) => { const d = deliveryOut(req.params.id); if (!d || (req.user.role !== 'admin' && d.user_id !== req.user.id)) return res.status(404).json({ error: 'Teslim bulunamadı' }); res.json({ delivery: d }); }));
 function deliveriesSheet(rows) {
-  const lines = [['Teslim No', 'Tarih', 'Lokasyon', 'Teslim Eden', 'Müşteri', 'Telefon', 'Not', 'Barkod', 'Madde Kodu', 'Ürün', 'Miktar', 'Durum', 'Aktarım']];
-  for (const d of rows) for (const i of all('SELECT * FROM delivery_items WHERE delivery_id = ? ORDER BY id', d.id))
-    lines.push([d.no, trTime(d.at), d.location_name || '', d.user_name || '', d.customer || '', d.phone || '', d.note || '', i.barcode, i.code || '', i.name || '', round3(i.qty), d.status === 'iptal' ? 'İptal' : 'Teslim edildi', d.offline ? `Çevrimdışı · ${trTime(d.synced_at)}` : 'Anında']);
-  return sheet(lines, [9, 17, 20, 18, 20, 14, 24, 16, 12, 40, 8, 13, 24]);
+  const lines = [['Teslim No', 'Tarih', 'Teslim Eden', 'Madde Kodu', 'Ürün', 'Barkod', 'Miktar', 'Düşülen Lokasyon', 'Müşteri', 'Telefon', 'Not', 'Aktarım']];
+  for (const d of rows) for (const i of all('SELECT i.*, l.name lname FROM delivery_items i LEFT JOIN locations l ON l.id = COALESCE(i.location_id, ?) WHERE i.delivery_id = ? ORDER BY i.id', d.location_id, d.id))
+    lines.push([d.no, trTime(d.at), d.user_name || '', i.code || '', i.name || '', i.barcode, round3(i.qty), i.lname || '', d.customer || '', d.phone || '', d.note || '', d.offline ? `Çevrimdışı · ${trTime(d.synced_at)}` : 'Anında']);
+  return sheet(lines, [9, 17, 18, 12, 40, 16, 8, 20, 20, 14, 24, 24]);
+}
+function summarySheet(rows) {
+  return sheet([['Teslim Eden', 'Madde Kodu', 'Ürün', 'Barkod', 'Toplam Miktar', 'Teslim Sayısı'], ...rows.map(r => [r.user_name || '', r.code || '', r.name || '', r.barcode, r.qty, r.deliveries])], [18, 12, 40, 16, 12, 12]);
 }
 app.get('/api/excel/deliveries', wrap(auth), wrap((req, res) => {
-  const w = []; const p = []; const from = num(req.query.from, 0), to = num(req.query.to, 0);
-  if (from) { w.push('d.at >= ?'); p.push(from); } if (to) { w.push('d.at < ?'); p.push(to); }
-  if (req.query.location && validId(req.query.location)) { w.push('d.location_id = ?'); p.push(req.query.location); }
-  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, deliveriesSheet(deliveryRows(w.length ? 'WHERE ' + w.join(' AND ') : '', ...p)), 'Elden Teslim');
+  const [w, p] = deliveryFilter(req);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, deliveriesSheet(deliveryRows(w, ...p)), 'Elden Teslim');
+  XLSX.utils.book_append_sheet(wb, summarySheet(deliverySummary(w, p)), 'Kişi Bazında');
   sendXlsx(res, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), `elden-teslim-${fileDay()}.xlsx`);
 }));
 function stockSheet(locIds) {
@@ -1034,6 +1074,7 @@ async function runDayClose(day, { force } = {}) {
   const r = buildDayClose(day);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, deliveriesSheet(r.dels), 'Elden Teslim');
+  XLSX.utils.book_append_sheet(wb, summarySheet(deliverySummary('WHERE d.at >= ? AND d.at < ?', [r.d0, r.d0 + 864e5])), 'Kişi Bazında');
   if (r.late.length) XLSX.utils.book_append_sheet(wb, deliveriesSheet(r.late), 'Geç Aktarılan');
   XLSX.utils.book_append_sheet(wb, sheet([['No', 'Sayım', 'Lokasyon', 'Bitiş', 'Çeşit', 'Toplam'], ...r.closed.map(c => [c.no, c.name, c.location_name || '', trTime(c.closed_at), c.lines, round3(c.total)])], [6, 36, 20, 17, 8, 10]), 'Biten Sayımlar');
   XLSX.utils.book_append_sheet(wb, stockSheet(all('SELECT id FROM locations WHERE active = 1 ORDER BY name').map(x => x.id)), 'Güncel Stok');
@@ -1042,7 +1083,7 @@ async function runDayClose(day, { force } = {}) {
   const list = (title, rows, fmt) => rows.length ? `<p style="margin:16px 0 6px;font-weight:700">${esc(title)} (${rows.length})</p><ul style="margin:0;padding-left:18px">${rows.slice(0, 30).map(x => `<li style="margin:3px 0">${fmt(x)}</li>`).join('')}</ul>` : '';
   const html = mailLayout(`Gün sonu · ${trDay}`,
     kv([['Elden teslim', `${S2.deliveries} teslim · ${S2.deliveredQty} adet`], ['İptal edilen teslim', S2.cancelled || ''], ['Çevrimdışı yapılıp aktarılan', S2.offline || ''], ['Geç aktarılan (önceki günler)', S2.late || ''], ['Okutma', S2.scans], ['Biten sayım', S2.counts], ['Açılan arıza / talep', S2.newTickets], ['Açık arıza / talep', S2.openTickets]])
-    + list('Elden teslimler', r.dels, d => `#${d.no} · ${esc(d.location_name || '')} · ${d.lines} ürün / ${round3(d.total)} adet · ${esc(d.user_name || '')}${d.customer ? ' · ' + esc(d.customer) : ''}${d.status === 'iptal' ? ' <b>(iptal)</b>' : ''}`)
+    + list('Kişi bazında elden teslim', deliverySummary('WHERE d.at >= ? AND d.at < ?', [r.d0, r.d0 + 864e5]), x => `<b>${esc(x.user_name || '')}</b> · ${esc(x.code || '')} ${esc(x.name || x.barcode)} — <b>${x.qty}</b> adet`)
     + list('Geç aktarılanlar', r.late, d => `#${d.no} · ${trTime(d.at)} · ${esc(d.user_name || '')}`)
     + list('Biten sayımlar', r.closed, c => `#${c.no} ${esc(c.name)} — ${c.lines} çeşit / ${round3(c.total)}`)
     + '<p style="color:#5A6B68;font-size:13px;margin-top:14px">Ayrıntılar ve güncel stok ekteki Excel dosyasındadır.</p>', baseUrl() ? { url: baseUrl(), label: 'Uygulamayı aç' } : null);
@@ -1061,7 +1102,7 @@ async function dailyReport() { const r = await runDayClose(fileDay(), { force: t
 app.get('/api/excel/day/:day', wrap(auth), wrap(async (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(req.params.day)) return res.status(400).json({ error: 'Tarih geçersiz' });
   const r = buildDayClose(req.params.day); const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, deliveriesSheet(r.dels), 'Elden Teslim'); if (r.late.length) XLSX.utils.book_append_sheet(wb, deliveriesSheet(r.late), 'Geç Aktarılan');
+  XLSX.utils.book_append_sheet(wb, deliveriesSheet(r.dels), 'Elden Teslim'); XLSX.utils.book_append_sheet(wb, summarySheet(deliverySummary('WHERE d.at >= ? AND d.at < ?', [r.d0, r.d0 + 864e5])), 'Kişi Bazında'); if (r.late.length) XLSX.utils.book_append_sheet(wb, deliveriesSheet(r.late), 'Geç Aktarılan');
   sendXlsx(res, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), `gun-sonu-${req.params.day}.xlsx`);
 }));
 let dayCloseBusy = false;
