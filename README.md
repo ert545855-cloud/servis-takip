@@ -6,7 +6,7 @@
 - **Lokasyonlar:** Depo, mağaza, raf, bölge, araç tanımlanır. Sayımlar ve arıza/talepler lokasyona bağlanır.
 - **Elden teslim:** Barkod okutucu (kamera ya da tabanca) ile ürünler teslim listesine eklenir, "ELDEN TESLİM ET" ile seçili lokasyonun stoğundan düşülür. Elden teslim stoğu yalnızca azaltır; lokasyon seçilmez (kullanıcının lokasyonu, yoksa ürünün bulunduğu lokasyon). Teslim geçmişinde kimin hangi ürünü verdiği ve kişi bazında özet görülür.
 - **Mal kabul:** Gelen ürünler okutulur, "STOĞA EKLE" ile seçilen lokasyonun stoğuna eklenir (tedarikçi, irsaliye no isteğe bağlı). İnternetsiz de çalışır.
-- **Stok:** Lokasyonun son tamamlanan sayımı + sonraki mal kabuller − sonraki elden teslimler; fiyatı olan ürünlerde TL değeri.
+- **Stok:** Lokasyonun son tamamlanan sayımı + sonraki mal kabuller − sonraki elden teslimler; fiyatı olan ürünlerde TL değeri. Birden çok lokasyonda "Tüm lokasyonlar (toplam)" görünümü lokasyon dökümüyle gelir. Teslim ve "Otomatik" mal kabul aynı ürün için aynı lokasyonu kullanır: teslim ürünün stoğu olan yerden düşer, mal kabul eksiye düşmüş yeri kapatır.
 - **Fark raporu:** Sayım ekranında sistemdeki stok listesi Excel olarak yüklenir (Barkod ya da Madde Kodu, Miktar, isteğe bağlı Fiyat); eksik/fazla adet ve TL tutarı çıkar, Excel indirilir.
 - **Fiyat:** Etiketteki fiyat (Nakit/Peşin satırı) kamerayla okunur; ürün kataloğunda, sayım, teslim ve stok raporlarında TL tutarları gösterilir.
 - **Performans:** Kişi bazında okutma, elden teslim, mal kabul, kapatılan sayım, arıza/talep sayıları ve saatlik çalışma grafiği (yönetici herkesi, kullanıcı kendini görür).

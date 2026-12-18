@@ -829,17 +829,33 @@ async function stockRows(locId) {
 async function stockOfIn(locId, bc) {
   const base = await one("SELECT id, closed_at FROM counts WHERE location_id = ? AND status = 'tamamlandi' ORDER BY closed_at DESC LIMIT 1", locId);
   const counted = base ? ((await one('SELECT qty FROM count_items WHERE count_id = ? AND barcode = ?', base.id, bc) || {}).qty || 0) : 0;
-  const mv = (await one('SELECT COALESCE(SUM(qty),0) q FROM stock_moves WHERE location_id = ? AND barcode = ? AND at > ?', locId, bc, base ? base.closed_at : 0)).q;
-  return { counted: !!base, qty: round3(counted + mv) };
+  const mv = await one('SELECT COALESCE(SUM(qty),0) q, COUNT(*) n FROM stock_moves WHERE location_id = ? AND barcode = ? AND at > ?', locId, bc, base ? base.closed_at : 0);
+  const inCount = base ? !!(await one('SELECT 1 x FROM count_items WHERE count_id = ? AND barcode = ?', base.id, bc)) : false;
+  return { counted: !!base, has: inCount || Number(mv.n) > 0, qty: round3(Number(counted) + Number(mv.q)) };
 }
-/* teslimde lokasyon seçilmez: kullanıcının lokasyonu, tek lokasyon varsa o, yoksa ürünün en çok bulunduğu lokasyon */
-async function resolveLoc(user, bc) {
-  if (user.location_id && await one('SELECT 1 x FROM locations WHERE id = ? AND active = 1', user.location_id)) return user.location_id;
+/* lokasyon seçilmeyen işlemlerde ürünün lokasyonu:
+   kullanıcının lokasyonu → tek lokasyon varsa o → ürünün kaydı (sayım ya da hareket) olan lokasyonlardan
+   teslimde ('out') en çok stoğu olan, mal kabulde ('in') eksiye düşmüş olan (yoksa en çok stoğu olan) → ilk açılan lokasyon.
+   Böylece teslim ve mal kabul aynı ürün için hep aynı lokasyonu kullanır, stok ikiye bölünmez. */
+async function resolveLoc(user, bc, mode = 'out') {
   const locs = await all('SELECT id FROM locations WHERE active = 1 ORDER BY created_at');
   if (!locs.length) return null; if (locs.length === 1) return locs[0].id;
-  let best = null;
-  for (const l of locs) { const s = await stockOfIn(l.id, bc); if (s.counted && (!best || s.qty > best.qty)) best = { id: l.id, qty: s.qty }; }
-  return best ? best.id : locs[0].id;
+  const mine = user.location_id && locs.find(l => l.id === user.location_id) ? user.location_id : null;
+  const cand = [];
+  for (const l of locs) { const s = await stockOfIn(l.id, bc); if (s.has) cand.push({ id: l.id, qty: s.qty }); }
+  const at = id => cand.find(c => c.id === id);
+  if (mode === 'in') {
+    // önce eksiye düşmüş lokasyonu kapat (kullanıcınınki eksideyse o)
+    if (mine && at(mine) && at(mine).qty < 0) return mine;
+    const neg = cand.filter(c => c.qty < 0).sort((a, b) => a.qty - b.qty); if (neg.length) return neg[0].id;
+    if (mine) return mine;
+  } else {
+    // stoğun olduğu yerden düş (kullanıcınınkinde varsa o)
+    if (mine && at(mine) && at(mine).qty > 0) return mine;
+    const pos = cand.filter(c => c.qty > 0).sort((a, b) => b.qty - a.qty); if (pos.length) return pos[0].id;
+    if (mine) return mine;
+  }
+  return cand.length ? cand.sort((a, b) => b.qty - a.qty)[0].id : locs[0].id;
 }
 app.post('/api/stock/lookup', json('100kb'), wrap(auth), wrap(async (req, res) => {
   const out = [];
@@ -852,7 +868,20 @@ app.post('/api/stock/lookup', json('100kb'), wrap(auth), wrap(async (req, res) =
   }
   res.json({ rows: out });
 }));
+/* tüm lokasyonların toplamı: her ürünün lokasyon dökümüyle */
+async function stockAll() {
+  const m = new Map();
+  for (const l of await all('SELECT id, name FROM locations WHERE active = 1 ORDER BY name')) {
+    for (const r of (await stockRows(l.id)).rows) {
+      let t = m.get(r.barcode); if (!t) { t = { ...r, counted: 0, out: 0, inn: 0, qty: 0, locs: [] }; m.set(r.barcode, t); }
+      t.counted = round3(t.counted + r.counted); t.out = round3(t.out + r.out); t.inn = round3(t.inn + r.inn); t.qty = round3(t.qty + r.qty);
+      if (r.qty || r.counted || r.out || r.inn) t.locs.push({ name: l.name, qty: r.qty });
+    }
+  }
+  return [...m.values()].sort((a, b) => (a.name || '~').localeCompare(b.name || '~', 'tr'));
+}
 app.get('/api/stock', wrap(auth), wrap(async (req, res) => {
+  if (req.query.location === 'all') return res.json({ location: { id: 'all', name: 'Tüm lokasyonlar' }, all: true, rows: await stockAll(), base: null, at: now() });
   const loc = await one('SELECT * FROM locations WHERE id = ?', String(req.query.location || '')); if (!loc) return res.status(400).json({ error: 'Lokasyon seçin' });
   res.json({ location: { id: loc.id, name: loc.name }, ...await stockRows(loc.id), at: now() });
 }));
@@ -951,8 +980,13 @@ async function stockSheet(locIds) {
   return sheet(lines, [20, 16, 12, 40, 10, 10, 12, 12, 10, 12]);
 }
 app.get('/api/excel/stock', wrap(auth), wrap(async (req, res) => {
-  const ids = req.query.location && validId(req.query.location) ? [req.query.location] : (await all('SELECT id FROM locations WHERE active = 1 ORDER BY name')).map(r => r.id);
-  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, await stockSheet(ids), 'Stok');
+  const one_ = req.query.location && validId(req.query.location);
+  const ids = one_ ? [req.query.location] : (await all('SELECT id FROM locations WHERE active = 1 ORDER BY name')).map(r => r.id);
+  const wb = XLSX.utils.book_new();
+  if (!one_) { const lines = [['Barkod', 'Madde Kodu', 'Ürün', 'Mevcut Stok (toplam)', 'Lokasyon dökümü', 'Fiyat', 'Tutar (TL)']];
+    for (const r of await stockAll()) lines.push([r.barcode, r.code, r.name, r.qty, r.locs.map(x => `${x.name}: ${x.qty}`).join(' · '), r.price ?? '', r.price != null ? round3(r.qty * r.price) : '']);
+    XLSX.utils.book_append_sheet(wb, sheet(lines, [16, 12, 40, 14, 40, 10, 12]), 'Toplam'); }
+  XLSX.utils.book_append_sheet(wb, await stockSheet(ids), one_ ? 'Stok' : 'Lokasyonlar');
   sendXlsx(res, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), `stok-${fileDay()}.xlsx`);
 }));
 app.get('/api/day-closes', wrap(auth), wrap(async (req, res) => res.json({ days: (await all('SELECT day, at, summary, mailed FROM day_closes ORDER BY day DESC LIMIT 30')).map(d => ({ ...d, summary: JSON.parse(d.summary || '{}') })) })));
@@ -1059,10 +1093,9 @@ setInterval(async () => {
 async function createReceipt(user, b) {
   const cid = str(b.cid, 60) || newId();
   const ex = await one('SELECT id FROM receipts WHERE cid = ?', cid); if (ex) return { dup: true, receipt: await receiptOut(ex.id) };
-  let loc = b.location_id && await one('SELECT id FROM locations WHERE id = ? AND active = 1', b.location_id);
-  if (!loc && user.location_id) loc = await one('SELECT id FROM locations WHERE id = ? AND active = 1', user.location_id);
-  if (!loc) loc = await one('SELECT id FROM locations WHERE active = 1 ORDER BY created_at LIMIT 1');
-  if (!loc) throw Object.assign(new Error('Önce bir lokasyon oluşturun'), { status: 400 });
+  // lokasyon seçildiyse hepsi oraya; "Otomatik" ise her ürün kendi lokasyonuna (teslimin düştüğü yere)
+  const loc = b.location_id ? await one('SELECT id FROM locations WHERE id = ? AND active = 1', b.location_id) : null;
+  if (!await one('SELECT id FROM locations WHERE active = 1 LIMIT 1')) throw Object.assign(new Error('Önce bir lokasyon oluşturun'), { status: 400 });
   const merged = new Map();
   for (const it of Array.isArray(b.items) ? b.items.slice(0, 1000) : []) {
     let bc = normCode(it.barcode); if (!bc) continue;
@@ -1072,22 +1105,25 @@ async function createReceipt(user, b) {
   }
   if (!merged.size) throw Object.assign(new Error('Stoğa eklenecek ürün yok'), { status: 400 });
   const t = now(); let at = Math.round(num(b.at, t)); if (!(at > t - 30 * 864e5 && at < t + 5 * 60e3)) at = t;
+  for (const it of merged.values()) it.loc = loc ? loc.id : await resolveLoc(user, it.barcode, 'in');
+  const locs = [...new Set([...merged.values()].map(i => i.loc))];
   return await tx(async () => {
     const id = newId(); const no = (await one('SELECT COALESCE(MAX(no), 0) + 1 n FROM receipts')).n;
     await run('INSERT INTO receipts(id, no, cid, location_id, supplier, doc_no, note, user_id, at, synced_at, offline) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-      id, no, cid, loc.id, str(b.supplier, 160) || null, str(b.doc_no, 60) || null, str(b.note, 500) || null, user.id, at, t, at < t - 2 * 60e3 ? 1 : 0);
+      id, no, cid, locs.length === 1 ? locs[0] : null, str(b.supplier, 160) || null, str(b.doc_no, 60) || null, str(b.note, 500) || null, user.id, at, t, at < t - 2 * 60e3 ? 1 : 0);
     for (const it of merged.values()) {
       if (it.name || it.code || it.price != null) await upsertProduct({ barcode: it.barcode, name: it.name, code: it.code, price: it.price }, false);
       const p = await one('SELECT name, code, price FROM products WHERE barcode = ?', it.barcode) || {};
-      await run('INSERT INTO receipt_items(receipt_id, barcode, code, name, qty, price) VALUES(?,?,?,?,?,?)', id, it.barcode, p.code || null, p.name || '', it.qty, it.price ?? p.price ?? null);
-      await run('INSERT INTO stock_moves(location_id, barcode, qty, kind, ref_id, user_id, at, created_at) VALUES(?,?,?,?,?,?,?,?)', loc.id, it.barcode, it.qty, 'mal_kabul', id, user.id, at, t);
+      await run('INSERT INTO receipt_items(receipt_id, barcode, code, name, qty, price, location_id) VALUES(?,?,?,?,?,?,?)', id, it.barcode, p.code || null, p.name || '', it.qty, it.price ?? p.price ?? null, it.loc);
+      await run('INSERT INTO stock_moves(location_id, barcode, qty, kind, ref_id, user_id, at, created_at) VALUES(?,?,?,?,?,?,?,?)', it.loc, it.barcode, it.qty, 'mal_kabul', id, user.id, at, t);
     }
     return { receipt: await receiptOut(id) };
   });
 }
 async function receiptOut(id) {
   const r = await one('SELECT r.*, l.name location_name, u.name user_name FROM receipts r LEFT JOIN locations l ON l.id = r.location_id LEFT JOIN users u ON u.id = r.user_id WHERE r.id = ?', id); if (!r) return null;
-  r.items = await all('SELECT barcode, code, name, qty, price FROM receipt_items WHERE receipt_id = ? ORDER BY id', id);
+  r.items = await all('SELECT i.barcode, i.code, i.name, i.qty, i.price, i.location_id, l.name location_name FROM receipt_items i LEFT JOIN locations l ON l.id = COALESCE(i.location_id, ?) WHERE i.receipt_id = ? ORDER BY i.id', r.location_id, id);
+  if (!r.location_name) r.location_name = [...new Set(r.items.map(i => i.location_name).filter(Boolean))].join(', ');
   r.lines = r.items.length; r.total = round3(r.items.reduce((a, i) => a + i.qty, 0)); return r;
 }
 app.post('/api/receipts', json('500kb'), wrap(auth), wrap(async (req, res) => {
@@ -1108,7 +1144,7 @@ app.get('/api/receipts', wrap(auth), wrap(async (req, res) => {
 app.get('/api/excel/receipts', wrap(auth), wrap(async (req, res) => {
   const lines = [['Kabul No', 'Tarih', 'Lokasyon', 'Kabul Eden', 'Tedarikçi', 'İrsaliye/Fatura No', 'Madde Kodu', 'Ürün', 'Barkod', 'Miktar', 'Fiyat', 'Tutar (TL)', 'Not']];
   for (const r of await all('SELECT r.*, l.name lname, u.name uname FROM receipts r LEFT JOIN locations l ON l.id = r.location_id LEFT JOIN users u ON u.id = r.user_id ORDER BY r.at DESC'))
-    for (const i of await all('SELECT * FROM receipt_items WHERE receipt_id = ? ORDER BY id', r.id)) lines.push([r.no, trTime(r.at), r.lname || '', r.uname || '', r.supplier || '', r.doc_no || '', i.code || '', i.name || '', i.barcode, round3(i.qty), i.price ?? '', i.price != null ? round3(i.qty * i.price) : '', r.note || '']);
+    for (const i of await all('SELECT i.*, l.name ilname FROM receipt_items i LEFT JOIN locations l ON l.id = i.location_id WHERE i.receipt_id = ? ORDER BY i.id', r.id)) lines.push([r.no, trTime(r.at), i.ilname || r.lname || '', r.uname || '', r.supplier || '', r.doc_no || '', i.code || '', i.name || '', i.barcode, round3(i.qty), i.price ?? '', i.price != null ? round3(i.qty * i.price) : '', r.note || '']);
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, sheet(lines, [9, 17, 18, 18, 20, 16, 12, 40, 16, 8, 10, 12, 24]), 'Mal Kabul');
   sendXlsx(res, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), `mal-kabul-${fileDay()}.xlsx`);
 }));

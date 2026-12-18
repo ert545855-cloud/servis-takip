@@ -46,7 +46,7 @@ const TABLES = {
   deliveries: `id ID PRIMARY KEY, no INT NOT NULL, cid STR, location_id ID, customer TEXT, phone STR, note TEXT, status STR NOT NULL DEFAULT 'tamam', user_id ID, at BIG NOT NULL, synced_at BIG NOT NULL, offline INT NOT NULL DEFAULT 0, cancelled_by ID, cancelled_at BIG`,
   delivery_items: `id AUTO, delivery_id ID NOT NULL, barcode STR NOT NULL, code STR, name TEXT, qty NUM NOT NULL, location_id ID, price NUM`,
   receipts: `id ID PRIMARY KEY, no INT NOT NULL, cid STR, location_id ID, supplier TEXT, doc_no STR, note TEXT, user_id ID, at BIG NOT NULL, synced_at BIG NOT NULL, offline INT NOT NULL DEFAULT 0`,
-  receipt_items: `id AUTO, receipt_id ID NOT NULL, barcode STR NOT NULL, code STR, name TEXT, qty NUM NOT NULL, price NUM`,
+  receipt_items: `id AUTO, receipt_id ID NOT NULL, barcode STR NOT NULL, code STR, name TEXT, qty NUM NOT NULL, price NUM, location_id ID`,
   stock_moves: `id AUTO, location_id ID NOT NULL, barcode STR NOT NULL, qty NUM NOT NULL, kind STR NOT NULL, ref_id ID, user_id ID, at BIG NOT NULL, created_at BIG NOT NULL`,
   day_closes: `day STR PRIMARY KEY, at BIG NOT NULL, summary TEXT, mailed INT NOT NULL DEFAULT 0`,
 };
