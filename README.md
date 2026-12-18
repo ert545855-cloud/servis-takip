@@ -1,0 +1,34 @@
+# Yiğit Operasyon · Sayım
+
+Ümraniye Şampiyonları altyapısı üzerine kurulan sayım uygulaması. Adres: **https://sayim.yigitoperasyon.store**
+
+- **Sayım:** Lokasyon seçilip sayım başlatılır. Telefon kamerasıyla barkodlar art arda okutulur. Aynı ürün tekrar okutulunca yeni satır açılmaz, miktar önceki kaydın üstüne eklenir. Koli/paket için "her okutmada miktar sor" seçeneği, elle yazma ve barkod tabancası desteği, son okutmayı geri alma vardır. İnternet koparsa okutmalar telefonda bekletilir, bağlantı gelince gönderilir. Aynı sayıma birden çok kişi aynı anda okutabilir; ekranlar canlı güncellenir.
+- **Lokasyonlar:** Depo, mağaza, raf, bölge, araç tanımlanır. Sayımlar ve arıza/talepler lokasyona bağlanır.
+- **Arıza ve talep:** Başlık, lokasyon, ürün (barkod okutarak), miktar, öncelik, sorumlu, açıklama, fotoğraf. Durum: Açık → İşlemde → Beklemede → Tamamlandı / İptal. Yorumlar ve hareket geçmişi.
+- **Ürün kataloğu:** Excel'den toplu yükleme (Barkod, Ürün Adı, Ürün Kodu, Birim, Kategori sütunları). Katalogda olmayan barkod da sayılır, adı sonradan girilir.
+- **Excel:** Sayım raporu (özet + satırlar + okutma hareketleri), tüm sayımlar ve lokasyon bazlı son stok, arıza/talep listesi, ürün listesi, tam yedek.
+- **E-posta:** Yeni arıza/talep, durum değişikliği ve yorum bildirimleri; biten sayımın Excel ekli raporu; isteğe bağlı günlük özet.
+
+## Teknik
+
+- Node.js 22.13+ (önerilen 24) + Express. Veritabanı SQLite (`node:sqlite`, ek kurulum yok).
+- Veritabanı dosyası `DATA_DIR` klasöründe tutulur (varsayılan: `~/sayim-data/sayim.db`); uygulama yeniden yayınlansa da silinmez.
+- İlk açılışta "İlk kurulum" ekranında yönetici hesabı oluşturulur.
+
+## Ortam değişkenleri
+
+| Değişken | Açıklama |
+|---|---|
+| `APP_URL` | `https://sayim.yigitoperasyon.store` (e-postalardaki bağlantılar için) |
+| `DATA_DIR` | *(İsteğe bağlı)* Veritabanı klasörü |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | E-posta için SMTP (Hostinger e-posta: `smtp.hostinger.com`, port `465`) |
+| `MAIL_FROM` | Gönderen adres (SMTP'de genelde `SMTP_USER` ile aynı) |
+| `BIRD_API_KEY` | SMTP yerine Bird ile göndermek için |
+| `SETUP_KEY` | *(İsteğe bağlı)* İlk kurulum ekranını bu anahtarla korur |
+
+## Yerelde çalıştırma
+
+```bash
+npm install
+npm start   # http://localhost:3000
+```
