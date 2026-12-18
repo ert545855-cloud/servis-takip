@@ -229,6 +229,13 @@ table.t tr:last-child td{border-bottom:0}
 .code-chip{font-family:var(--f-mono);font-size:12px;font-weight:600;background:var(--accent-soft);color:var(--accent);border-radius:6px;padding:1px 6px;vertical-align:1px}
 .ig{border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:var(--surface)}.ig summary{padding:11px 12px;font-weight:700;cursor:pointer}.ig>div{padding:0 12px 12px}.ig ol{margin:0;padding-left:20px}.ig li{margin:4px 0}
 .note{background:var(--surface-2);border-radius:10px;padding:10px 12px;font-size:13.5px;margin-top:8px}.note.warn{background:var(--warn-soft)}.note.ok{background:var(--ok-soft);color:var(--ok);font-weight:700;margin:0 0 10px}.note ol{margin:0;padding-left:20px}
+.sync-pill{display:inline-flex;align-items:center;gap:5px;background:#F2C14E;color:#2b1d00;border-radius:99px;padding:2px 9px;font-size:12px;font-weight:800;font-family:var(--f-body);white-space:nowrap}
+.sync-pill.off{background:#E5533F;color:#fff}
+.deliver-btn{background:#B4501F;border-color:#B4501F;color:#fff;font-weight:800;letter-spacing:.02em;min-height:58px}
+.deliver-btn:disabled{background:var(--surface-2);border-color:var(--line);color:var(--faint);opacity:1}
+.stk-bad{color:var(--bad);font-weight:700}
+.stk-q{text-align:right;min-width:64px}.stk-q b{display:block;font-family:var(--f-display);font-size:22px;line-height:1.1}.stk-q span{font-size:11px;color:var(--muted);text-transform:uppercase;font-weight:700}.stk-q.neg b{color:var(--bad)}
+.cart .row{padding:9px 4px}
 .up{text-transform:uppercase}.up::placeholder{text-transform:none}
 .big-in{font-size:24px!important;font-weight:800}
 .optrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
@@ -269,11 +276,11 @@ body.fs-open{overflow:hidden}
 <div id="app" hidden>
   <aside class="side">
     <div class="brand"><svg width="34" height="34" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#5FD3CB"/><g fill="#0F2E2C"><rect x="14" y="16" width="4" height="32"/><rect x="21" y="16" width="2" height="32"/><rect x="26" y="16" width="5" height="32"/><rect x="34" y="16" width="2" height="32"/><rect x="39" y="16" width="3" height="32"/><rect x="45" y="16" width="5" height="32"/></g></svg><span id="brand-name">Sayım</span></div>
-    <nav class="nav" id="side-nav"></nav>
+    <nav class="nav" id="side-nav"></nav><div id="sync-side" style="padding:8px 10px"></div>
     <div class="foot"><b id="me-name"></b><span id="me-role"></span><br><button id="logout-btn">Çıkış yap</button></div>
   </aside>
   <div>
-    <div class="top"><button id="back-btn" aria-label="Geri" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button><span class="t" id="top-title">Sayım</span><span class="conn" id="conn-m"><i></i></span></div>
+    <div class="top"><button id="back-btn" aria-label="Geri" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button><span class="t" id="top-title">Sayım</span><span id="sync-top"></span><span class="conn" id="conn-m"><i></i></span></div>
     <main id="view"></main>
   </div>
   <nav class="tabbar" id="tabbar"></nav>
@@ -291,7 +298,7 @@ const fmtD=ms=>ms?new Intl.DateTimeFormat('tr-TR',{day:'2-digit',month:'short',y
 const ago=ms=>{if(!ms)return'';const s=(Date.now()-ms)/1e3;if(s<45)return'az önce';if(s<3600)return Math.round(s/60)+' dk önce';if(s<86400)return Math.round(s/3600)+' sa önce';if(s<86400*7)return Math.round(s/86400)+' gün önce';return fmtD(ms)};
 const initials=n=>String(n||'?').split(/\s+/).filter(Boolean).slice(0,2).map(x=>x[0]).join('').toLocaleUpperCase('tr-TR');
 const rid=()=>Math.random().toString(36).slice(2)+Date.now().toString(36);
-const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(_){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(_){}}};
+const LS={get(k,d){try{const v=localStorage.getItem(k.startsWith('c:')?'sayim-'+k:k);return v==null?d:JSON.parse(v)}catch(_){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(_){}if(k.startsWith('sayim-q-')&&typeof OFF!=='undefined'){clearTimeout(LS._m);LS._m=setTimeout(()=>OFF.mirror(),300)}}};
 
 /* simgeler */
 const IC={
@@ -320,6 +327,8 @@ const IC={
   photo:'<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 8"/>',
   play:'<path d="M7 5l12 7-12 7z"/>',
   flip:'<path d="M4 7h13l-3-3M20 17H7l3 3"/>',
+  hand:'<path d="M7 11V6a1.5 1.5 0 013 0v4M10 10V4.5a1.5 1.5 0 013 0V10M13 10V5.5a1.5 1.5 0 013 0V11M16 11V8a1.5 1.5 0 013 0v5c0 4-3 8-7 8-3 0-5-2-6.5-4.5L3 13c-.7-1.2.9-2.4 1.9-1.4L7 14"/>',
+  stack:'<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17.5l9 5 9-5" opacity=".5"/>',
 };
 const ic=(n,s=20)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]||''}</svg>`;
 
@@ -341,12 +350,16 @@ async function api(method,url,body,opts={}){
   const o={method,headers:{},credentials:'same-origin'};
   if(body instanceof Blob||body instanceof ArrayBuffer){o.body=body;o.headers['Content-Type']=opts.type||body.type||'application/octet-stream';if(opts.name)o.headers['X-File-Name']=encodeURIComponent(opts.name)}
   else if(body!==undefined){o.body=JSON.stringify(body);o.headers['Content-Type']='application/json'}
-  let r;try{r=await fetch(url,o)}catch(e){throw new ApiErr('Bağlantı kurulamadı. İnternetinizi kontrol edin.',0)}
+  const ck=method==='GET'&&!opts.noCache&&url.startsWith('/api/')?'c:'+url:null;
+  let r;try{r=await fetch(url,o)}catch(e){setOffline(true);if(ck){const c=LS.get(ck,null);if(c)return Object.assign(c,{_offline:true})}throw new ApiErr('İnternet bağlantısı yok. Bu ekran ilk kez açılıyor; bağlantı gelince tekrar deneyin.',0)}
+  if(S.offline)setOffline(false);
   if(r.status===401&&!opts.noAuth){showAuth();throw new ApiErr('Giriş gerekli',401)}
   let j=null;try{j=await r.json()}catch(_){}
   if(!r.ok)throw new ApiErr((j&&j.error)||('Hata '+r.status),r.status);
+  if(ck&&j){try{const t=JSON.stringify(j);if(t.length<300000)localStorage.setItem('sayim-'+ck,t)}catch(_){}}
   return j||{};
 }
+function setOffline(v){if(S.offline===v)return;S.offline=v;if(v)setConn(false);if(typeof OFF!=='undefined'){OFF.badge();if(!v)OFF.flushAll('Bağlantı geldi')}}
 function toast(msg,bad){const t=$('toast');t.textContent=msg;t.className='toast'+(bad?' bad':'');t.hidden=false;clearTimeout(t._h);t._h=setTimeout(()=>t.hidden=true,bad?4200:2600)}
 const fail=e=>{if(e&&e.status===401)return;toast((e&&e.message)||'Bir hata oluştu',true)};
 function download(url){const a=document.createElement('a');a.href=url;a.download='';document.body.appendChild(a);a.click();a.remove()}
@@ -488,6 +501,7 @@ async function start(){
   const rm=location.hash.match(/^#\/sifre\/([a-f0-9]{20,100})/);if(rm){showAuth('reset',rm[1]);return}
   try{const b=await api('GET','/api/bootstrap');Object.assign(S,{me:b.me,users:b.users,locations:b.locations,appName:b.appName,mail:b.mail,productCount:b.productCount})}catch(e){if(e.status!==401){$('boot').textContent='Sunucuya ulaşılamadı. Sayfayı yenileyin.'}return}
   calcPending();setTimeout(()=>{loadZW().catch(()=>{})},400); // okuyucu motoru önceden hazır olsun
+  if(!OFF.inited){OFF.inited=true;OFF.init()}OFF.badge();setTimeout(()=>OFF.prefetch(),3000);
   $('auth').hidden=true;$('boot').hidden=true;$('app').hidden=false;
   document.title=S.appName;$('brand-name').textContent=S.appName;$('me-name').textContent=S.me.name;$('me-role').textContent=S.me.role==='admin'?'Yönetici':'Kullanıcı';
   openEvents();refreshTicketBadge();route();
@@ -509,6 +523,7 @@ function onEvent(d){
   else if(d.type==='user-removed'){S.users=S.users.filter(u=>u.id!==d.id);calcPending();softRefresh(['settings','dash'])}
   else if(d.type==='settings'){S.appName=d.appName;$('brand-name').textContent=S.appName;document.title=S.appName}
   else if(d.type==='product'){CD.onProduct(d.product)}
+  else if(d.type==='delivery'){softRefresh(['deliver','stock','dash'])}
 }
 let srTimer=0,srWant=new Set();
 function softRefresh(views){views.forEach(v=>srWant.add(v));clearTimeout(srTimer);srTimer=setTimeout(()=>{const r=S.route&&S.route.view;if(r&&srWant.has(r)&&!document.querySelector('.modal'))renderView(true);srWant.clear()},400)}
@@ -516,18 +531,18 @@ function calcPending(){S.pending=isAdmin()?S.users.filter(u=>u.status==='pending
 async function refreshTicketBadge(){try{const d=await api('GET','/api/tickets?status=aktif');S.openTickets=d.tickets.length;navRender()}catch(_){}}
 
 /* ---------------- yönlendirme ---------------- */
-const NAV=[['dash','#/','Panel','home'],['counts','#/sayimlar','Sayımlar','scan'],['locs','#/lokasyonlar','Lokasyonlar','pin'],['tickets','#/kayitlar','Arıza & Talep','tool'],['products','#/urunler','Ürünler','box'],['settings','#/ayarlar','Ayarlar','gear']];
+const NAV=[['dash','#/','Panel','home'],['counts','#/sayimlar','Sayımlar','scan'],['deliver','#/teslim','Elden Teslim','hand'],['stock','#/stok','Stok','stack'],['locs','#/lokasyonlar','Lokasyonlar','pin'],['tickets','#/kayitlar','Arıza & Talep','tool'],['products','#/urunler','Ürünler','box'],['settings','#/ayarlar','Ayarlar','gear']];
 function navRender(){if(!S.me)return;const cur=S.route?S.route.view:'';const map={count:'counts',ticket:'tickets'};const on=map[cur]||cur;
   $('side-nav').innerHTML=NAV.map(([k,h,l,i])=>`<a href="${h}" class="${on===k?'on':''}">${ic(i)}<span>${l}</span>${k==='tickets'&&S.openTickets?`<span class="cnt">${S.openTickets}</span>`:''}${k==='settings'&&S.pending?`<span class="cnt warn">${S.pending}</span>`:''}</a>`).join('');
-  const tabs=[NAV[0],NAV[1],NAV[2],NAV[3],['more','#/daha','Daha','more']];
-  $('tabbar').innerHTML=tabs.map(([k,h,l,i])=>`<a href="${h}" class="${on===k||(k==='more'&&['products','settings','more'].includes(on))?'on':''}">${ic(i,22)}<span>${k==='tickets'?'Arıza/Talep':l}</span>${k==='tickets'&&S.openTickets?`<span class="dot">${S.openTickets}</span>`:''}${k==='more'&&S.pending?`<span class="dot">${S.pending}</span>`:''}</a>`).join('')}
+  const tabs=[NAV[0],NAV[1],NAV[2],NAV[5],['more','#/daha','Daha','more']];
+  $('tabbar').innerHTML=tabs.map(([k,h,l,i])=>`<a href="${h}" class="${on===k||(k==='more'&&['products','settings','more','locs','stock'].includes(on))?'on':''}">${ic(i,22)}<span>${k==='tickets'?'Arıza/Talep':k==='deliver'?'Teslim':l}</span>${k==='tickets'&&S.openTickets?`<span class="dot">${S.openTickets}</span>`:''}${k==='more'&&S.pending?`<span class="dot">${S.pending}</span>`:''}</a>`).join('')}
 function parseRoute(){const h=location.hash.replace(/^#\/?/,'');const [a,b]=h.split('/');
   if(!a)return{view:'dash'};if(a==='sayimlar')return{view:'counts'};if(a==='sayim'&&b)return{view:'count',id:b};if(a==='lokasyonlar')return{view:'locs'};
-  if(a==='kayitlar')return{view:'tickets'};if(a==='kayit'&&b)return{view:'ticket',id:b};if(a==='urunler')return{view:'products'};if(a==='ayarlar')return{view:'settings'};if(a==='daha')return{view:'more'};return{view:'dash'}}
-function route(){const r=parseRoute();if(S.route&&S.route.view==='count'&&(r.view!=='count'||r.id!==S.route.id))CD.leave();if(S.route&&S.route.view==='ticket'&&r.view!=='ticket')TD.leave();S.route=r;navRender();renderView(false);window.scrollTo(0,0)}
+  if(a==='kayitlar')return{view:'tickets'};if(a==='kayit'&&b)return{view:'ticket',id:b};if(a==='urunler')return{view:'products'};if(a==='ayarlar')return{view:'settings'};if(a==='daha')return{view:'more'};if(a==='teslim')return{view:'deliver'};if(a==='stok')return{view:'stock'};return{view:'dash'}}
+function route(){const r=parseRoute();if(TF.on)TF.close(true);if(S.route&&S.route.view==='count'&&(r.view!=='count'||r.id!==S.route.id))CD.leave();if(S.route&&S.route.view==='ticket'&&r.view!=='ticket')TD.leave();S.route=r;navRender();renderView(false);window.scrollTo(0,0)}
 window.addEventListener('hashchange',()=>{if(!S.me)return;route()});
 $('back-btn').onclick=()=>history.length>1?history.back():(location.hash='#/');
-const TITLES={dash:'Panel',counts:'Sayımlar',count:'Sayım',locs:'Lokasyonlar',tickets:'Arıza & Talep',ticket:'Kayıt',products:'Ürünler',settings:'Ayarlar',more:'Daha fazla'};
+const TITLES={dash:'Panel',counts:'Sayımlar',count:'Sayım',locs:'Lokasyonlar',tickets:'Arıza & Talep',ticket:'Kayıt',products:'Ürünler',settings:'Ayarlar',more:'Daha fazla',deliver:'Elden Teslim',stock:'Stok'};
 function setTitle(t){$('top-title').textContent=t;$('back-btn').hidden=!['count','ticket'].includes(S.route.view)}
 async function renderView(soft){const r=S.route;setTitle(TITLES[r.view]||S.appName);const v=$('view');
   try{
@@ -540,6 +555,8 @@ async function renderView(soft){const r=S.route;setTitle(TITLES[r.view]||S.appNa
     else if(r.view==='products')await viewProducts(v,soft);
     else if(r.view==='settings')await viewSettings(v);
     else if(r.view==='more')viewMore(v);
+    else if(r.view==='deliver'){if(!soft||!$('ts-cart'))await TS.open(v);else{await TS.loadStock();TS.renderCart();TS.loadToday()}}
+    else if(r.view==='stock')await viewStock(v);
   }catch(e){if(e.status!==401)v.innerHTML=`<div class="card empty"><b>Sayfa yüklenemedi</b>${esc(e.message)}</div>`}}
 const head=(title,right='')=>`<div class="page-head"><h1>${esc(title)}</h1><span class="sp"></span><span class="conn${S.conn?' on':''}"><i></i>${S.conn?'Canlı':''}</span>${right}</div>`;
 
@@ -552,11 +569,12 @@ async function viewDash(v){
   <div class="grid g4">
     <div class="card stat"><div class="k">Devam eden sayım</div><div class="v">${d.openCounts.length}</div></div>
     <div class="card stat"><div class="k">Bugün okutma</div><div class="v">${fmtN(d.scansToday.n)} <small>/ ${fmtN(d.scansToday.q)} adet</small></div></div>
-    <div class="card stat"><div class="k">Açık arıza</div><div class="v" style="color:${tk('ariza',act)?'var(--bad)':'inherit'}">${tk('ariza',act)}</div></div>
-    <div class="card stat"><div class="k">Açık talep</div><div class="v">${tk('talep',act)}</div></div>
+    <div class="card stat"><div class="k">Bugün elden teslim</div><div class="v">${fmtN((d.deliveriesToday||{}).n||0)} <small>/ ${fmtN((d.deliveriesToday||{}).q||0)} adet</small></div></div>
+    <div class="card stat"><div class="k">Açık arıza / talep</div><div class="v" style="color:${tk('ariza',act)?'var(--bad)':'inherit'}">${tk('ariza',act)} <small>/ ${tk('talep',act)} talep</small></div></div>
   </div>
-  <div class="grid g3" style="margin-top:12px">
+  <div class="grid g4" style="margin-top:12px">
     <button class="btn pri lg" id="q-count">${ic('scan')} Yeni sayım başlat</button>
+    <a class="btn lg" href="#/teslim">${ic('hand')} Elden teslim</a>
     <button class="btn lg" id="q-ariza">${ic('tool')} Arıza bildir</button>
     <button class="btn lg" id="q-talep">${ic('box')} Talep oluştur</button>
   </div>
@@ -606,7 +624,8 @@ const ProdCache={bar:new Map(),code:new Map(),at:0,
   get(bc){return this.bar.get(bc)||null},
   byCode(c){const b=this.code.get(String(c||'').toLocaleUpperCase('tr-TR'));return b?{barcode:b,...this.bar.get(b)}:null},
   put(p){if(!p||!p.barcode)return;this.bar.set(p.barcode,{code:p.code||'',name:p.name||''});if(p.code)this.code.set(String(p.code).toLocaleUpperCase('tr-TR'),p.barcode)},
-  async load(force){if(!force&&Date.now()-this.at<60000)return;try{const d=await api('GET','/api/products/all');this.bar.clear();this.code.clear();for(const[b,c,n]of d.rows)this.put({barcode:b,code:c,name:n});this.at=Date.now()}catch(_){}}};
+  fill(rows){this.bar.clear();this.code.clear();for(const[b,c,n]of rows)this.put({barcode:b,code:c,name:n})},
+  async load(force){if(!force&&Date.now()-this.at<60000)return;try{const d=await api('GET','/api/products/all',undefined,{noCache:true});this.fill(d.rows);this.at=Date.now();IDB.set('catalog',d.rows)}catch(_){if(!this.bar.size){const rows=await IDB.get('catalog');if(rows)this.fill(rows)}}}};
 /* madde kodu: harf (K, Ş, E, Z, R, B, M…) + rakamlar, ör. M0046369 */
 const isItemCode=s=>/^[A-Za-zÇĞİÖŞÜçğıöşü]{1,3}\d{5,9}$/.test(String(s||'').trim());
 const OPT={get step(){return CD.step},askQty:LS.get('sayim-askqty',false),askNew:LS.get('sayim-asknew',true)};
@@ -910,6 +929,163 @@ async function readLabel(shot,bar){const w=await ocrWorker();
   const r=await run(0);if(shot.sure)return r;
   const r2=await run(Math.PI);return r2.conf>r.conf?r2:r}
 
+/* ---------------- çevrimdışı çalışma ve otomatik aktarım ----------------
+   Okutmalar ve elden teslimler önce telefona yazılır, sonra sunucuya gönderilir. İnternet yoksa telefonda bekler;
+   bağlantı gelince, her gece 00:00'da ve (Android'de) uygulama kapalıyken bile arka planda aktarılır.
+   Sunucu her işlemi tek kimlikle (cid) tanır: aynı işlem iki kez gitse bile bir kez işlenir. */
+const IDB={db:null,
+  open(){if(this.db)return Promise.resolve(this.db);return new Promise((res,rej)=>{try{const r=indexedDB.open('sayim',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>{this.db=r.result;res(this.db)};r.onerror=()=>rej(r.error)}catch(e){rej(e)}})},
+  async get(k){try{const db=await this.open();return await new Promise(res=>{const q=db.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(undefined)})}catch(_){return undefined}},
+  async set(k,v){try{const db=await this.open();await new Promise(res=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=res;t.onerror=res})}catch(_){}}};
+const OFF={
+  dq:LS.get('sayim-dq',[]), // bekleyen elden teslimler
+  busy:false,
+  scanKeys(){const out=[];try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.startsWith('sayim-q-'))out.push(k)}}catch(_){}return out},
+  pendingScans(){let n=0;for(const k of this.scanKeys())n+=(LS.get(k,[])||[]).length;return n},
+  count(){return this.dq.length+this.pendingScans()},
+  /* bekleyenleri service worker'ın da görebileceği yere yaz ve arka plan aktarımını iste */
+  async mirror(){const scans={};for(const k of this.scanKeys()){const q=LS.get(k,[]);if(q&&q.length)scans[k.slice(8)]=q}
+    await IDB.set('pending',{deliveries:this.dq,scans,at:Date.now()});
+    if(this.count()&&'serviceWorker' in navigator){try{const reg=await navigator.serviceWorker.ready;if(reg.sync)await reg.sync.register('veri-aktar')}catch(_){}}
+    this.badge()},
+  saveDq(){LS.set('sayim-dq',this.dq);this.mirror()},
+  badge(){const n=this.count();const off=S.offline;
+    const html=off||n?`<span class="sync-pill${off?' off':''}" title="${off?'İnternet yok. İşlemler telefonda saklanıyor, bağlantı gelince aktarılır.':'Sunucuya aktarılmayı bekleyen işlemler'}">${off?'Çevrimdışı':'Aktarılıyor'}${n?` · ${n} bekliyor`:''}</span>`:'';
+    for(const id of ['sync-top','sync-side']){const el=$(id);if(el)el.innerHTML=html}},
+  /* tüm bekleyenleri gönder (açık olmayan sayımların okutmaları dahil) */
+  async flushAll(reason){if(this.busy||!S.me)return;this.busy=true;let sent=0;
+    try{
+      if(this.dq.length){const batch=this.dq.slice(0,100);
+        const r=await api('POST','/api/deliveries/batch',{deliveries:batch});const done=new Set();
+        for(const x of r.results){done.add(x.cid);if(x.ok)sent++;else toast('Teslim aktarılamadı: '+x.error,true)}
+        this.dq=this.dq.filter(d=>!done.has(d.cid));this.saveDq();if(sent)softRefresh(['deliver','stock','dash'])}
+      for(const k of this.scanKeys()){const id=k.slice(8);if(CD.id===id){await CD.flush();continue}
+        const q=LS.get(k,[]);if(!q.length){localStorage.removeItem(k);continue}
+        try{const r=await api('POST',`/api/counts/${id}/scan-batch`,{scans:q.slice(0,500).map(x=>({barcode:x.barcode,qty:x.qty,cid:x.cid,name:x.name||undefined,code:x.code||undefined}))});
+          const done=new Set(r.results.map(x=>x.cid));const rest=LS.get(k,[]).filter(x=>!done.has(x.cid));sent+=done.size;if(rest.length)LS.set(k,rest);else localStorage.removeItem(k)}
+        catch(e){if(e.status===409||e.status===404){localStorage.removeItem(k)}else throw e}}
+      if(sent&&reason)toast(`${reason}: ${sent} işlem sunucuya aktarıldı`);
+    }catch(e){if(e.status&&e.status!==0)console.warn(e)}
+    finally{this.busy=false;this.mirror()}},
+  /* gece 00:00'da otomatik aktarım (uygulama açıksa); kapalıysa bağlantı gelince/arka planda */
+  /* internet varken: açık sayımları, stokları ve kataloğu telefona al (internetsiz açılabilsin) */
+  async prefetch(){if(S.offline)return;try{await ProdCache.load(true);const d=await api('GET','/api/counts?status=acik');for(const c of d.counts.slice(0,10))await api('GET','/api/counts/'+c.id).catch(()=>{});
+    for(const l of S.locations.filter(l=>l.active).slice(0,10))await api('GET','/api/stock?location='+l.id).catch(()=>{})}catch(_){}},
+  scheduleMidnight(){const n=new Date();const m=new Date(n);m.setHours(24,0,5,0);clearTimeout(this.mt);
+    this.mt=setTimeout(()=>{this.flushAll('Gün sonu aktarımı');this.scheduleMidnight()},m-n)},
+  async periodic(){try{const reg=await navigator.serviceWorker.ready;if(reg.periodicSync){const st=await navigator.permissions.query({name:'periodic-background-sync'});if(st.state==='granted')await reg.periodicSync.register('gun-sonu',{minInterval:12*3600e3})}}catch(_){}},
+  init(){window.addEventListener('online',()=>{S.offline=false;this.badge();this.flushAll('Bağlantı geldi')});
+    window.addEventListener('offline',()=>{S.offline=true;this.badge()});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden&&this.count())this.flushAll()});
+    setInterval(()=>{if(this.count()&&navigator.onLine)this.flushAll()},45000);
+    if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data&&e.data.type==='synced')this.flushAll()});
+    this.scheduleMidnight();this.periodic();this.mirror();if(this.count())setTimeout(()=>this.flushAll('Bekleyen işlemler'),1500)}};
+
+/* ---------------- elden teslim ---------------- */
+const TS={loc:LS.get('sayim-tsloc',''),cart:new Map(LS.get('sayim-cart',[])),stock:new Map(),stockAt:0,v:null,last:null,
+  save(){LS.set('sayim-cart',[...this.cart]);LS.set('sayim-tsloc',this.loc)},
+  /* telefondaki stok: sunucudaki stok − henüz aktarılmamış teslimler */
+  stockOf(bc){if(!this.stockAt)return null;let q=this.stock.has(bc)?this.stock.get(bc):0;for(const d of OFF.dq)if(d.location_id===this.loc)for(const it of d.items)if(it.barcode===bc)q-=it.qty;return Math.round(q*1000)/1000},
+  async loadStock(){if(!this.loc)return;try{const d=await api('GET','/api/stock?location='+this.loc);this.stock=new Map(d.rows.map(r=>[r.barcode,r.qty]));this.stockAt=Date.now();this.base=d.base}catch(_){}},
+  add(raw,qty=1){let code=String(raw||'').replace(/[\u0000-\u001f]/g,'').trim();if(!code)return;
+    if(isItemCode(code)){const p=ProdCache.byCode(code);if(p)code=p.barcode;else{toast(`${code.toLocaleUpperCase('tr-TR')} madde kodu katalogda yok`,true);beep(false);return}}
+    const pc=ProdCache.get(code)||{};const it=this.cart.get(code)||{barcode:code,name:pc.name||'',code:pc.code||'',qty:0};it.qty=Math.round((it.qty+qty)*1000)/1000;it.at=Date.now();
+    if(it.qty<=0)this.cart.delete(code);else this.cart.set(code,it);this.last=it.qty>0?it:null;this.save();beep(true);this.renderCart();TF.render()},
+  totals(){let n=0,q=0;for(const it of this.cart.values()){n++;q+=it.qty}return {n,q:Math.round(q*1000)/1000}},
+  async open(v){this.v=v;await ProdCache.load();if(!this.loc||!S.locations.find(l=>l.id===this.loc&&l.active)){const f=S.locations.find(l=>l.active);this.loc=f?f.id:''}
+    v.innerHTML=head('Elden Teslim',`<a class="btn" href="#/stok">${ic('stack')} Stok</a><button class="btn" id="dl-xls">${ic('xls')} Excel</button>`)+`
+    <div class="grid g2 stack" style="align-items:start">
+    <div class="card pad">
+      ${S.locations.length?`<label class="f">Stoğundan düşülecek lokasyon<select class="in" id="ts-loc">${locOptions(this.loc)}</select></label>`:`<div class="note warn">Önce bir lokasyon oluşturun.</div>`}
+      <button class="btn pri lg" id="ts-cam" style="width:100%;margin-top:12px">${ic('cam',22)} Kamerayla okut</button>
+      <form class="inrow" id="ts-man" style="margin-top:10px"><input class="in mono" id="ts-in" placeholder="Barkod / madde kodu yaz ya da tabancayla okut" autocomplete="off" autocapitalize="characters" enterkeyhint="done"><button class="btn pri" aria-label="Ekle">${ic('plus',18)}</button></form>
+      <div class="list cart" id="ts-cart" style="margin-top:12px"></div>
+      <details class="ig" style="margin-top:12px"><summary>Müşteri / fiş bilgisi (isteğe bağlı)</summary><div class="form" style="gap:8px">
+        <input class="in" id="ts-cus" placeholder="Müşteri adı"><input class="in" id="ts-ph" type="tel" placeholder="Telefon"><input class="in" id="ts-note" placeholder="Not, fiş / sipariş no"></div></details>
+      <button class="btn lg deliver-btn" id="ts-go" style="width:100%;margin-top:12px" disabled>${ic('hand',22)} ELDEN TESLİM ET</button>
+      <p class="small muted" style="margin:8px 0 0">Teslim edilen ürünler seçili lokasyonun stoğundan düşülür. İnternet yoksa teslim telefonda saklanır, bağlantı gelince ya da gece 00:00'da sunucuya aktarılır.</p>
+    </div>
+    <div><div class="sec-title" style="margin-top:0"><h2>Bugünkü teslimler</h2><span class="sp"></span><a class="small" href="#" id="dl-all">Tüm teslimler</a></div><div class="card list" id="ts-today"><div class="empty small">Yükleniyor…</div></div></div></div>`;
+    if($('ts-loc'))$('ts-loc').onchange=async e=>{this.loc=e.target.value;this.save();this.stockAt=0;this.renderCart();await this.loadStock();this.renderCart();this.loadToday()};
+    $('ts-cam').onclick=()=>{if(!this.loc)return toast('Lokasyon seçin',true);TF.open()};
+    $('ts-man').onsubmit=e=>{e.preventDefault();const val=$('ts-in').value.trim();if(!val)return;$('ts-in').value='';this.add(val)};
+    $('ts-go').onclick=()=>this.submit();
+    $('dl-xls').onclick=()=>download('/api/excel/deliveries');
+    $('dl-all').onclick=e=>{e.preventDefault();deliveriesModal()};
+    $('ts-cart').onclick=e=>{const b=e.target.closest('[data-a]');const row=e.target.closest('[data-bc]');if(!b||!row)return;const bc=row.dataset.bc,a=b.dataset.a;
+      if(a==='p')this.add(bc,1);else if(a==='m')this.add(bc,-1);else if(a==='x'){this.cart.delete(bc);this.save();this.renderCart()}
+      else if(a==='q'){const it=this.cart.get(bc);const q=prompt('Teslim edilecek miktar',it.qty);if(q===null)return;const n=Number(String(q).replace(',','.'));if(!(n>0))return toast('Geçerli bir miktar girin',true);it.qty=n;this.save();this.renderCart()}};
+    if(innerWidth>860)setTimeout(()=>{try{$('ts-in').focus()}catch(_){}},50);
+    this.renderCart();await this.loadStock();this.renderCart();this.loadToday()},
+  renderCart(){const el=$('ts-cart');if(!el)return;const items=[...this.cart.values()].sort((a,b)=>b.at-a.at);const t=this.totals();
+    el.innerHTML=items.length?items.map(it=>{const st=this.stockOf(it.barcode);const after=st==null?null:Math.round((st-it.qty)*1000)/1000;
+      return `<div class="row" data-bc="${esc(it.barcode)}"><div class="main"><div class="ttl">${it.code?`<span class="code-chip">${esc(it.code)}</span> `:''}${it.name?esc(it.name):'<span style="color:var(--warn)">Tanımsız ürün</span>'}</div>
+        <div class="sub"><span class="mono">${esc(it.barcode)}</span>${st==null?'':`<span class="${after<0?'stk-bad':''}">Stok: ${fmtN(st)}${after<0?' · yetersiz':` → ${fmtN(after)}`}</span>`}</div></div>
+        <div class="qbox"><button data-a="m" aria-label="Azalt">−</button><span class="q" data-a="q">${fmtN(it.qty)}</span><button data-a="p" aria-label="Artır">+</button><button data-a="x" class="icon-btn" style="width:34px;height:34px;border:0;background:none" aria-label="Çıkar">${ic('x',16)}</button></div></div>`}).join('')
+      :'<div class="empty small"><b>Teslim listesi boş</b>Teslim edilecek ürünlerin barkodunu okutun.</div>';
+    const go=$('ts-go');if(go){go.disabled=!items.length;go.innerHTML=`${ic('hand',22)} ELDEN TESLİM ET${items.length?` · ${t.n} ürün / ${fmtN(t.q)} adet`:''}`}},
+  async submit(){const items=[...this.cart.values()];if(!items.length||!this.loc)return;const t=this.totals();
+    const short=items.filter(it=>{const st=this.stockOf(it.barcode);return st!=null&&st-it.qty<0});
+    if(!await confirmBox('Elden teslim edilsin mi?',`<b>${esc(locName(this.loc))}</b> stoğundan <b>${t.n}</b> ürün, toplam <b>${fmtN(t.q)}</b> adet düşülecek.${short.length?`<br><span style="color:var(--bad)">${short.length} üründe stok yetersiz görünüyor; stok eksiye düşer.</span>`:''}`,'Teslim et'))return;
+    const d={cid:rid(),location_id:this.loc,at:Date.now(),customer:($('ts-cus')||{}).value||'',phone:($('ts-ph')||{}).value||'',note:($('ts-note')||{}).value||'',items:items.map(it=>({barcode:it.barcode,qty:it.qty,name:it.name,code:it.code})),user:S.me.name};
+    OFF.dq.push(d);OFF.saveDq();this.cart.clear();this.save();['ts-cus','ts-ph','ts-note'].forEach(id=>{if($(id))$(id).value=''});this.renderCart();this.renderToday();
+    beep(true);try{navigator.vibrate&&navigator.vibrate([60,40,60])}catch(_){}
+    await OFF.flushAll();const still=OFF.dq.some(x=>x.cid===d.cid);
+    toast(still?'Teslim telefona kaydedildi. İnternet gelince stoktan düşülecek.':'Elden teslim edildi, stoktan düşüldü ✓');
+    if(!still){await this.loadStock();this.renderCart();this.loadToday()}},
+  today:[],
+  async loadToday(){const d0=new Date();d0.setHours(0,0,0,0);try{const r=await api('GET',`/api/deliveries?from=${d0.getTime()}`);this.today=r.deliveries}catch(_){}this.renderToday()},
+  renderToday(){const el=$('ts-today');if(!el)return;const pend=OFF.dq.map(d=>({...d,pending:true,lines:d.items.length,total:d.items.reduce((a,i)=>a+i.qty,0),location_name:locName(d.location_id),user_name:d.user}));
+    const all=[...pend,...this.today];
+    el.innerHTML=all.length?all.map(deliveryRow).join(''):'<div class="empty small">Bugün elden teslim yok.</div>';
+    el.querySelectorAll('[data-did]').forEach(r=>r.onclick=()=>deliveryModal(r.dataset.did))}};
+function deliveryRow(d){return `<div class="row" ${d.pending?'':`data-did="${d.id}" style="cursor:pointer"`}><div class="main"><div class="ttl">${d.pending?'⏳':'🤝'} ${d.pending?'Aktarılmayı bekliyor':'Teslim #'+d.no} · ${fmtN(d.lines)} ürün / ${fmtN(d.total)} adet</div>
+  <div class="sub"><span>${ic('pin',14)} ${esc(d.location_name||'')}</span><span>${esc(d.user_name||'')}</span><span>${fmtT(d.at)}</span>${d.customer?`<span>${esc(d.customer)}</span>`:''}${d.offline?'<span>çevrimdışı yapıldı</span>':''}</div></div>
+  ${d.status==='iptal'?'<span class="pill bad">İptal</span>':d.pending?'<span class="pill warn">Telefonda</span>':'<span class="pill ok">Düşüldü</span>'}</div>`}
+async function deliveryModal(id){let d;try{d=(await api('GET','/api/deliveries/'+id)).delivery}catch(e){return fail(e)}
+  const m=modal({title:`Elden teslim #${d.no}`,body:`<dl class="kv" style="margin-bottom:12px"><dt>Tarih</dt><dd>${fmtT(d.at)}${d.offline?` <span class="small muted">(çevrimdışı · aktarım ${fmtT(d.synced_at)})</span>`:''}</dd><dt>Lokasyon</dt><dd>${esc(d.location_name||'')}</dd><dt>Teslim eden</dt><dd>${esc(d.user_name||'')}</dd>${d.customer?`<dt>Müşteri</dt><dd>${esc(d.customer)}${d.phone?' · '+esc(d.phone):''}</dd>`:''}${d.note?`<dt>Not</dt><dd>${esc(d.note)}</dd>`:''}<dt>Durum</dt><dd>${d.status==='iptal'?'<span class="pill bad">İptal edildi</span>':'<span class="pill ok">Stoktan düşüldü</span>'}</dd></dl>
+    <div class="card list">${d.items.map(i=>`<div class="row"><div class="main"><div class="ttl">${i.code?`<span class="code-chip">${esc(i.code)}</span> `:''}${esc(i.name||'Tanımsız ürün')}</div><div class="sub mono">${esc(i.barcode)}</div></div><b>${fmtN(i.qty)}</b></div>`).join('')}</div>`,
+    actions:isAdmin()&&d.status!=='iptal'?`<button class="btn bad" data-cancel style="margin-right:auto">Teslimi iptal et</button><button class="btn" data-c>Kapat</button>`:`<button class="btn" data-c>Kapat</button>`});
+  m.q('[data-c]').onclick=()=>m.close();
+  const c=m.q('[data-cancel]');if(c)c.onclick=async()=>{if(!await confirmBox('Teslim iptal edilsin mi?','Ürünler stoğa geri eklenir.','İptal et',true))return;try{await api('POST',`/api/deliveries/${d.id}/cancel`);m.close();toast('Teslim iptal edildi, stok geri eklendi');TS.loadToday();TS.loadStock()}catch(e){fail(e)}}}
+async function deliveriesModal(){const m=modal({title:'Elden teslimler',wide:true,body:`<div class="toolbar"><input class="in" type="date" id="dm-day" value="${new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10)}" style="width:auto"><button class="btn" id="dm-xls">${ic('xls',18)} Bu günün Excel’i</button><button class="btn" id="dm-all">${ic('xls',18)} Tümü</button></div><div class="card list" id="dm-list"></div>`});
+  const load=async()=>{const day=m.q('#dm-day').value;const d0=new Date(day+'T00:00:00').getTime();try{const r=await api('GET',`/api/deliveries?from=${d0}&to=${d0+864e5}`);m.q('#dm-list').innerHTML=r.deliveries.length?r.deliveries.map(deliveryRow).join(''):'<div class="empty small">Bu gün teslim yok.</div>';m.q('#dm-list').querySelectorAll('[data-did]').forEach(x=>x.onclick=()=>deliveryModal(x.dataset.did))}catch(e){m.q('#dm-list').innerHTML=`<div class="empty small">${esc(e.message)}</div>`}};
+  m.q('#dm-day').onchange=load;m.q('#dm-xls').onclick=()=>{const d0=new Date(m.q('#dm-day').value+'T00:00:00').getTime();download(`/api/excel/deliveries?from=${d0}&to=${d0+864e5}`)};m.q('#dm-all').onclick=()=>download('/api/excel/deliveries');load()}
+/* elden teslim için tam ekran okutma */
+const TF={on:false,el:null,sc:null,
+  open(){if(this.on)return;this.on=true;const el=this.el=document.createElement('div');el.className='fs';
+    el.innerHTML=`<div class="fs-in"><div class="fs-top"><button class="fs-b" id="tf-x" aria-label="Kapat">${ic('x',22)}</button><div class="fs-t"><b>Elden teslim · ${esc(locName(TS.loc))}</b><span id="tf-tot"></span></div><button class="fs-b" id="tf-torch" hidden aria-pressed="false">${ic('torch',20)}</button></div>
+      <div class="fs-cam"><video playsinline muted></video><div class="frame"></div><div class="laser"></div><div class="fs-msg" id="tf-msg">Kamera açılıyor…</div></div>
+      <div class="fs-panel"><div class="last" id="tf-last"></div><div class="fs-row"><span class="small muted" style="flex:1">Her okutma listeye 1 adet ekler. Aynı ürün tekrar okutulunca miktar artar.</span><button class="btn pri" id="tf-done">${ic('check',18)} Listeye dön</button></div></div></div>`;
+    document.body.appendChild(el);document.body.classList.add('fs-open');try{history.pushState({tf:1},'')}catch(_){}
+    $('tf-x').onclick=()=>this.close();$('tf-done').onclick=()=>this.close();
+    $('tf-torch').onclick=async e=>{const b=e.currentTarget;const on=b.getAttribute('aria-pressed')!=='true';if(await this.sc.setTorch(on))b.setAttribute('aria-pressed',on)};
+    this.sc=createScanner(el.querySelector('video'),code=>{TS.add(code)},{onState:s=>{if(s==='on'){const m=$('tf-msg');if(m)m.textContent='Barkodu çerçeveye getirin';$('tf-torch').hidden=!this.sc.hasTorch()}}});
+    this.sc.start().catch(e=>{const m=$('tf-msg');if(m){m.textContent=e&&e.name==='NotAllowedError'?'Kamera izni verilmedi':'Kamera açılamadı';m.classList.add('bad')}});
+    FS.lock.call(this);this.render()},
+  close(fromPop){if(!this.on)return;this.on=false;if(this.sc)this.sc.stop();this.sc=null;if(this.el)this.el.remove();this.el=null;document.body.classList.remove('fs-open');FS.unlock.call(this);
+    if(!fromPop&&history.state&&history.state.tf){try{history.back()}catch(_){}}TS.renderCart()},
+  render(){if(!this.on)return;const t=TS.totals();const tt=$('tf-tot');if(tt)tt.textContent=`${t.n} ürün · ${fmtN(t.q)} adet`;const l=$('tf-last');if(!l)return;const it=TS.last;
+    if(!it){l.className='last';l.innerHTML='<span class="muted small">Okutulan ürün burada görünür.</span>';return}const st=TS.stockOf(it.barcode);
+    l.className='last '+(it.name?'ok':'unk');l.innerHTML=`<div style="display:flex;gap:12px;align-items:center"><div class="big">${fmtN(it.qty)}</div><div style="flex:1;min-width:0"><div class="nm">${it.name?esc(it.name):'Tanımsız ürün'}</div><div class="small mono muted">${it.code?esc(it.code)+' · ':''}${esc(it.barcode)}</div></div>${st==null?'':`<div style="text-align:right"><div class="small muted">Stok</div><div class="big" style="font-size:20px;${st-it.qty<0?'color:var(--bad)':''}">${fmtN(st)}</div></div>`}</div>`}};
+window.addEventListener('popstate',()=>{if(TF.on)TF.close(true)});
+
+/* ---------------- stok ---------------- */
+let stockLoc=LS.get('sayim-tsloc',''),stockQ='';
+async function viewStock(v){if(!stockLoc||!S.locations.find(l=>l.id===stockLoc)){const f=S.locations.find(l=>l.active);stockLoc=f?f.id:''}
+  v.innerHTML=head('Stok',`<button class="btn" id="st-xls">${ic('xls')} Excel</button><a class="btn pri" href="#/teslim">${ic('hand')} Elden teslim</a>`)+`
+  <div class="toolbar"><select class="in" id="st-loc" style="width:auto;min-width:200px">${locOptions(stockLoc,'',false)}</select><input class="in" id="st-q" placeholder="Ara: ürün, barkod, madde kodu" value="${esc(stockQ)}" style="max-width:360px"></div>
+  <div id="st-info"></div><div class="card" id="st-list"><div class="empty small">Yükleniyor…</div></div>`;
+  if(!stockLoc){$('st-list').innerHTML='<div class="empty"><b>Lokasyon yok</b>Önce lokasyon ve sayım oluşturun.</div>';return}
+  let d;try{d=await api('GET','/api/stock?location='+stockLoc)}catch(e){$('st-list').innerHTML=`<div class="empty">${esc(e.message)}</div>`;return}
+  $('st-info').innerHTML=d.base?`<p class="small muted" style="margin:-4px 0 10px">Stok = son tamamlanan sayım (<a href="#/sayim/${d.base.id}">#${d.base.no}</a> · ${fmtT(d.base.closed_at)}) − sonraki elden teslimler + iptaller.${d._offline?' <b>Çevrimdışı: son bilinen stok gösteriliyor.</b>':''}</p>`:`<div class="note warn" style="margin:0 0 10px">Bu lokasyonda tamamlanmış sayım yok. Stok, ilk sayım bitince oluşur; şimdilik yalnızca teslimler (eksi olarak) görünür.</div>`;
+  const draw=()=>{const f=stockQ.trim().toLocaleLowerCase('tr-TR');const rows=d.rows.filter(r=>!f||(r.name||'').toLocaleLowerCase('tr-TR').includes(f)||r.barcode.includes(f)||(r.code||'').toLocaleLowerCase('tr-TR').includes(f));
+    const tot=rows.reduce((a,r)=>a+r.qty,0);
+    $('st-list').innerHTML=rows.length?`<div class="list">${rows.map(r=>`<div class="row"><div class="main"><div class="ttl">${r.code?`<span class="code-chip">${esc(r.code)}</span> `:''}${r.name?esc(r.name):'<span style="color:var(--warn)">Tanımsız ürün</span>'}</div><div class="sub"><span class="mono">${esc(r.barcode)}</span><span>Sayım: ${fmtN(r.counted)}</span>${r.out?`<span>Teslim: −${fmtN(r.out)}</span>`:''}${r.inn?`<span>İptal: +${fmtN(r.inn)}</span>`:''}</div></div><div class="stk-q${r.qty<0?' neg':''}"><b>${fmtN(r.qty)}</b><span>mevcut</span></div></div>`).join('')}</div><div class="pg small muted">${fmtN(rows.length)} ürün · toplam ${fmtN(tot)} adet</div>`:'<div class="empty">Kayıt yok.</div>'};
+  draw();
+  $('st-loc').onchange=e=>{stockLoc=e.target.value;viewStock(v)};let tm=0;$('st-q').oninput=e=>{stockQ=e.target.value;clearTimeout(tm);tm=setTimeout(draw,150)};
+  $('st-xls').onclick=()=>download('/api/excel/stock?location='+stockLoc)}
+
 /* ---------------- lokasyonlar ---------------- */
 let locShowPassive=false;
 function viewLocs(v){
@@ -1057,7 +1233,7 @@ function prodForm(p,cb){const isNew=!p;p=p||{unit:'Adet'};
 /* ---------------- ayarlar ---------------- */
 async function viewSettings(v){
   let st=null;if(isAdmin()){try{st=await api('GET','/api/settings')}catch(_){}}
-  v.innerHTML=head('Ayarlar')+(isAdmin()?pendingCard():'')+`
+  v.innerHTML=head('Ayarlar')+(isAdmin()?pendingCard():'')+`<div id="dc-card"></div>
   <div class="grid g2 stack" style="align-items:start">
   <div class="grid">
     <div class="card pad"><h3 style="font-size:16px;margin-bottom:12px">${ic('user',18)} Hesabım</h3><form class="form" id="me-f"><label class="f">Ad soyad<input class="in" name="name" value="${esc(S.me.name)}"></label><label class="f">E-posta<input class="in" name="email" type="email" value="${esc(S.me.email)}"><span class="h">Size atanan kayıtların bildirimleri bu adrese gelir</span></label><div><button class="btn pri">Kaydet</button></div></form></div>
@@ -1072,8 +1248,8 @@ async function viewSettings(v){
       <label class="check"><input type="checkbox" name="mailOnTicket"${st.settings.mailOnTicket==='1'?' checked':''}> Yeni arıza / talep açılınca e-posta gönder</label>
       <label class="check"><input type="checkbox" name="mailOnTicketStatus"${st.settings.mailOnTicketStatus==='1'?' checked':''}> Durum değişince ve yorum gelince ilgililere e-posta gönder</label>
       <label class="check"><input type="checkbox" name="mailOnCountClose"${st.settings.mailOnCountClose==='1'?' checked':''}> Sayım bitince Excel raporunu e-postayla gönder</label>
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label class="check"><input type="checkbox" name="dailyReport"${st.settings.dailyReport==='1'?' checked':''}> Her gün özet gönder, saat</label><select class="in" name="dailyReportHour" style="width:auto">${Array.from({length:24},(_,h)=>`<option value="${h}"${String(h)===st.settings.dailyReportHour?' selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('')}</select></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri">Kaydet</button><button type="button" class="btn" id="mail-test">Deneme e-postası</button><button type="button" class="btn" id="rep-now">Özeti şimdi gönder</button></div></form>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label class="check"><input type="checkbox" name="dailyReport"${st.settings.dailyReport==='1'?' checked':''}> Gün sonu raporunu e-postayla gönder (her gece 00:30, Excel ekli; telefonların 00:00 aktarımı dahil)</label></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri">Kaydet</button><button type="button" class="btn" id="mail-test">Deneme e-postası</button><button type="button" class="btn" id="rep-now">Bugünün özetini şimdi gönder</button></div></form>
       ${st.mailLog.length?`<details style="margin-top:14px"><summary class="small" style="cursor:pointer;font-weight:600">Son gönderimler (${st.mailLog.length})</summary><div class="list" style="margin-top:6px">${st.mailLog.map(l=>`<div class="row" style="padding:7px 0"><div class="main"><div class="ttl small">${l.ok?'✅':'⚠️'} ${esc(l.subject)}</div><div class="sub">${esc(l.recipients)} · ${fmtT(l.at)}${l.ok?'':' · '+esc(l.info)}</div></div></div>`).join('')}</div></details>`:''}</div>`:''}
     ${isAdmin()?usersCard():''}
   </div></div>`;
@@ -1082,12 +1258,13 @@ async function viewSettings(v){
   if(st){
     $('app-f').onsubmit=async e=>{e.preventDefault();try{await api('PUT','/api/settings',Object.fromEntries(new FormData(e.target)));toast('Kaydedildi')}catch(er){fail(er)}};
     $('bk').onclick=()=>download('/api/backup/excel');
-    $('mail-f').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);const f={notifyEmails:fd.get('notifyEmails'),dailyReportHour:fd.get('dailyReportHour')};for(const k of ['mailOnTicket','mailOnTicketStatus','mailOnCountClose','dailyReport'])f[k]=fd.has(k);try{await api('PUT','/api/settings',f);toast('Kaydedildi')}catch(er){fail(er)}};
+    $('mail-f').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);const f={notifyEmails:fd.get('notifyEmails')};for(const k of ['mailOnTicket','mailOnTicketStatus','mailOnCountClose','dailyReport'])f[k]=fd.has(k);try{await api('PUT','/api/settings',f);toast('Kaydedildi')}catch(er){fail(er)}};
     $('mail-test').onclick=()=>{const m=modal({title:'Deneme e-postası',body:`<form class="form"><label class="f">Adres<input class="in" name="to" type="email" value="${esc(S.me.email)}" required autofocus></label></form>`,actions:`<button class="btn" data-c>Vazgeç</button><button class="btn pri" data-ok>Gönder</button>`});m.q('[data-c]').onclick=()=>m.close();
       const b=m.q('[data-ok]');b.onclick=async()=>{b.disabled=true;try{await api('POST','/api/mail/test',Object.fromEntries(new FormData(m.q('form'))));m.close();toast('Deneme e-postası gönderildi')}catch(er){b.disabled=false;formErr(m,er.message)}}};
     $('rep-now').onclick=async()=>{try{await api('POST','/api/report/send');toast('Özet gönderildi')}catch(er){fail(er)}};
   }
   if(isAdmin())bindUsers(v);
+  api('GET','/api/day-closes').then(r=>{const el=$('dc-card');if(!el||!r.days.length)return;el.innerHTML=`<div class="card" style="margin-bottom:12px"><div style="padding:14px 16px 6px"><h3 style="font-size:16px">Gün sonu kayıtları</h3><p class="small muted" style="margin:4px 0 0">Her gece 00:30’da biten gün kapanır. Telefonlar 00:00’da bekleyen işlemleri aktarır; daha geç gelenler ertesi günün raporunda “geç aktarılan” olarak çıkar.</p></div><div class="list">${r.days.slice(0,7).map(d=>`<div class="row"><div class="main"><div class="ttl">${d.day.split('-').reverse().join('.')}</div><div class="sub"><span>${d.summary.deliveries||0} teslim · ${fmtN(d.summary.deliveredQty||0)} adet</span><span>${d.summary.counts||0} sayım</span>${d.summary.late?`<span>${d.summary.late} geç aktarılan</span>`:''}<span>${d.mailed?'e-posta gitti':'e-posta yok'}</span></div></div><button class="btn sm" data-day="${d.day}">${ic('xls',16)}</button></div>`).join('')}</div></div>`;el.querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>download('/api/excel/day/'+b.dataset.day))}).catch(()=>{});
 }
 function pendingCard(){const pend=S.users.filter(u=>u.status==='pending');const av=u=>`<div class="av-c">${esc(initials(u.name))}</div>`;
   return pend.length?`<div class="card" id="pending-card" style="border-color:var(--warn);margin-bottom:12px"><div style="padding:14px 16px 6px"><h3 style="font-size:16px">Onay bekleyen hesaplar <span class="pill warn">${pend.length}</span></h3><p class="small muted" style="margin:4px 0 0">Onaylanan kişi e-postası ve kendi belirlediği şifreyle giriş yapar.</p></div><div class="list">${pend.map(u=>`<div class="row" style="flex-wrap:wrap">${av(u)}<div class="main"><div class="ttl">${esc(u.name)}</div><div class="sub"><span>${esc(u.email)}</span>${u.phone?`<span>${esc(u.phone)}</span>`:''}<span>${ago(u.created_at)}</span></div>${u.note?`<div class="small" style="margin-top:3px">“${esc(u.note)}”</div>`:''}</div>
@@ -1118,6 +1295,9 @@ function userForm(u){const isNew=!u;u=u||{role:'user',active:true};
   m.q('[data-ok]').onclick=go;m.q('form').onsubmit=e=>{e.preventDefault();go()};
 }
 function viewMore(v){v.innerHTML=head('Daha fazla')+installCard(true)+(S.pending?`<a class="card pad banner" href="#/ayarlar" style="margin-bottom:12px">${ic('user',22)}<div style="flex:1"><b>${S.pending} hesap başvurusu onay bekliyor</b></div></a>`:'')+`<div class="card list">
+  <a class="row" href="#/stok">${ic('stack')}<div class="main"><div class="ttl">Stok</div><div class="sub">Lokasyon bazında mevcut stok, Excel</div></div></a>
+  <a class="row" href="#/lokasyonlar">${ic('pin')}<div class="main"><div class="ttl">Lokasyonlar</div><div class="sub">Depo, mağaza, raf</div></div></a>
+  <a class="row" href="#/kayitlar">${ic('tool')}<div class="main"><div class="ttl">Arıza & Talep</div><div class="sub">${S.openTickets?S.openTickets+' açık kayıt':'Kayıtlar'}</div></div></a>
   <a class="row" href="#/urunler">${ic('box')}<div class="main"><div class="ttl">Ürünler</div><div class="sub">Katalog, Excel’den yükleme</div></div></a>
   <a class="row" href="#/sayimlar">${ic('scan')}<div class="main"><div class="ttl">Tüm sayımlar</div><div class="sub">Geçmiş sayımlar, Excel raporu</div></div></a>
   <a class="row" href="#/ayarlar">${ic('gear')}<div class="main"><div class="ttl">Ayarlar</div><div class="sub">Hesabım, kullanıcılar, e-posta bildirimleri</div></div></a>

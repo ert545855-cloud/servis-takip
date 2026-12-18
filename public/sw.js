@@ -1,5 +1,7 @@
-/* Sayım: uygulama kabuğu ve okuyucu dosyaları önbellekte; API her zaman ağdan */
-const V = 'sayim-v4';
+/* Sayım: uygulama kabuğu ve okuyucu dosyaları önbellekte; API her zaman ağdan.
+   Arka plan aktarımı: telefonda bekleyen okutmalar ve elden teslimler, internet gelince (uygulama kapalı olsa bile,
+   destekleyen tarayıcılarda) ve gün sonunda sunucuya gönderilir. Sunucu aynı işlemi iki kez işlemez. */
+const V = 'sayim-v5';
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-maskable-512.png', '/vendor/zxw/zxing-reader.js', '/vendor/zxw/zxing_reader.wasm'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -14,5 +16,32 @@ self.addEventListener('fetch', e => {
     e.respondWith(fetch(req).then(r => { const cp = r.clone(); caches.open(V).then(c => c.put('/', cp)); return r; }).catch(() => caches.match('/')));
     return;
   }
-  e.respondWith(fetch(req).catch(() => caches.match(req)));
+  e.respondWith(fetch(req).then(r => { if (r.ok && /\.(png|svg|webmanifest|js|wasm)$/.test(u.pathname)) { const cp = r.clone(); caches.open(V).then(c => c.put(req, cp)); } return r; }).catch(() => caches.match(req)));
 });
+
+/* ---- arka plan aktarımı ---- */
+function idbGet(k) {
+  return new Promise(res => {
+    try {
+      const r = indexedDB.open('sayim', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => { const q = r.result.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); };
+      r.onerror = () => res(undefined);
+    } catch (_) { res(undefined); }
+  });
+}
+async function pushPending() {
+  const p = await idbGet('pending'); if (!p) return;
+  const post = (url, body) => fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (p.deliveries && p.deliveries.length) { const r = await post('/api/deliveries/batch', { deliveries: p.deliveries }); if (r.status >= 500) throw new Error('sunucu'); }
+  for (const id of Object.keys(p.scans || {})) {
+    const q = p.scans[id]; if (!q || !q.length) continue;
+    const r = await post(`/api/counts/${id}/scan-batch`, { scans: q.map(x => ({ barcode: x.barcode, qty: x.qty, cid: x.cid, name: x.name || undefined, code: x.code || undefined })) });
+    if (r.status >= 500) throw new Error('sunucu');
+  }
+  // açık sekmelere haber ver: kendi listelerini temizlesinler
+  for (const c of await self.clients.matchAll()) c.postMessage({ type: 'synced' });
+}
+self.addEventListener('sync', e => { if (e.tag === 'veri-aktar') e.waitUntil(pushPending()); });
+self.addEventListener('periodicsync', e => { if (e.tag === 'gun-sonu') e.waitUntil(pushPending()); });
+self.addEventListener('message', e => { if (e.data === 'aktar') e.waitUntil(pushPending().catch(() => {})); });

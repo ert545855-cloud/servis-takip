@@ -90,7 +90,19 @@ addCol('users', 'approved_at', 'INTEGER');
 addCol('users', 'note', 'TEXT');
 db.exec(`CREATE TABLE IF NOT EXISTS tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, expires_at INTEGER NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(lower(email)) WHERE email IS NOT NULL;
-CREATE INDEX IF NOT EXISTS ix_products_code ON products(code);`);
+CREATE INDEX IF NOT EXISTS ix_products_code ON products(code);
+CREATE TABLE IF NOT EXISTS deliveries (
+  id TEXT PRIMARY KEY, no INTEGER NOT NULL, cid TEXT UNIQUE, location_id TEXT REFERENCES locations(id), customer TEXT, phone TEXT, note TEXT,
+  status TEXT NOT NULL DEFAULT 'tamam', user_id TEXT, at INTEGER NOT NULL, synced_at INTEGER NOT NULL, offline INTEGER NOT NULL DEFAULT 0,
+  cancelled_by TEXT, cancelled_at INTEGER);
+CREATE INDEX IF NOT EXISTS ix_deliv_at ON deliveries(at);
+CREATE TABLE IF NOT EXISTS delivery_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, delivery_id TEXT NOT NULL REFERENCES deliveries(id) ON DELETE CASCADE, barcode TEXT NOT NULL, code TEXT, name TEXT, qty REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_ditems ON delivery_items(delivery_id);
+CREATE TABLE IF NOT EXISTS stock_moves (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, location_id TEXT NOT NULL, barcode TEXT NOT NULL, qty REAL NOT NULL, kind TEXT NOT NULL, ref_id TEXT, user_id TEXT, at INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_moves_loc ON stock_moves(location_id, at);
+CREATE TABLE IF NOT EXISTS day_closes (day TEXT PRIMARY KEY, at INTEGER NOT NULL, summary TEXT, mailed INTEGER NOT NULL DEFAULT 0);`);
 
 /* ---------------- yardımcılar ---------------- */
 const now = () => Date.now();
@@ -105,7 +117,7 @@ const str = (v, max = 200) => String(v ?? '').trim().slice(0, max);
 const validEmail = s => typeof s === 'string' && /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/.test(s);
 const validId = s => typeof s === 'string' && /^[a-z0-9]{6,40}$/.test(s);
 const normCode = s => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 120);
-const num = (v, d = 0) => { const n = Number(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : d; };
+const num = (v, d = 0) => { if (v === undefined || v === null || v === '') return d; const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) ? n : d; };
 const round3 = n => Math.round(n * 1000) / 1000;
 const trUpper = s => String(s || '').toLocaleUpperCase('tr-TR');
 /* madde kodu: tek harf (K, Ş, E, Z, R, B, M…) ve 5–9 rakam, örn. M0046369 */
@@ -121,7 +133,7 @@ function fileDay(ms) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Euro
 const slug = s => String(s || '').toLocaleLowerCase('tr-TR').replace(/[çğıöşü]/g, c => ({ ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u' }[c])).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'sayim';
 
 /* ayarlar */
-const SETTING_DEFAULTS = { appName: APP_NAME_DEFAULT, notifyEmails: '', mailOnTicket: '1', mailOnTicketStatus: '1', mailOnCountClose: '1', dailyReport: '0', dailyReportHour: '18', lastDailyReport: '' };
+const SETTING_DEFAULTS = { appName: APP_NAME_DEFAULT, notifyEmails: '', mailOnTicket: '1', mailOnTicketStatus: '1', mailOnCountClose: '1', dailyReport: '1', dailyReportHour: '0', lastDailyReport: '' };
 function getSettings() { const s = { ...SETTING_DEFAULTS }; for (const r of all('SELECT key, value FROM settings')) s[r.key] = r.value; return s; }
 function setSetting(k, v) { run('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, String(v ?? '')); }
 const appName = () => getSettings().appName || APP_NAME_DEFAULT;
@@ -358,6 +370,7 @@ app.get('/api/dashboard', wrap(auth), wrap((req, res) => {
     openCounts: countSummary("WHERE c.status = 'acik'"),
     recentCounts: countSummary("WHERE c.status = 'tamamlandi' AND c.closed_at > ?", now() - 14 * 864e5).slice(0, 6),
     scansToday: one('SELECT COUNT(*) n, COALESCE(SUM(delta),0) q FROM count_log WHERE at >= ? AND undone = 0 AND kind = \'scan\'', day0),
+    deliveriesToday: one("SELECT COUNT(*) n, COALESCE((SELECT SUM(qty) FROM delivery_items i JOIN deliveries d2 ON d2.id = i.delivery_id WHERE d2.at >= ? AND d2.status = 'tamam'),0) q FROM deliveries WHERE at >= ? AND status = 'tamam'", day0, day0),
     tickets: all("SELECT kind, status, COUNT(*) n FROM tickets GROUP BY kind, status"),
     recentTickets: ticketRows("WHERE t.status IN ('acik','islemde','beklemede')").slice(0, 8),
     productCount: one('SELECT COUNT(*) n FROM products').n,
@@ -857,6 +870,115 @@ app.get('/api/excel/tickets', wrap(auth), wrap((req, res) => {
   sendXlsx(res, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), `ariza-talep-${fileDay()}.xlsx`);
 }));
 
+/* ---- stok ve elden teslim ----
+   Stok = lokasyonun son tamamlanan sayımındaki miktar + o sayımdan sonraki hareketler (elden teslim eksi, iptal artı). */
+function stockRows(locId) {
+  const base = one("SELECT id, closed_at FROM counts WHERE location_id = ? AND status = 'tamamlandi' ORDER BY closed_at DESC LIMIT 1", locId);
+  const since = base ? base.closed_at : 0;
+  const m = new Map();
+  const get = bc => { let r = m.get(bc); if (!r) { r = { barcode: bc, counted: 0, out: 0, inn: 0 }; m.set(bc, r); } return r; };
+  if (base) for (const i of all('SELECT barcode, qty, name, code FROM count_items WHERE count_id = ?', base.id)) { const r = get(i.barcode); r.counted = round3(i.qty); r.name = i.name; r.code = i.code; }
+  for (const mv of all('SELECT barcode, SUM(CASE WHEN qty < 0 THEN -qty ELSE 0 END) o, SUM(CASE WHEN qty > 0 THEN qty ELSE 0 END) i FROM stock_moves WHERE location_id = ? AND at > ? GROUP BY barcode', locId, since)) { const r = get(mv.barcode); r.out = round3(mv.o); r.inn = round3(mv.i); }
+  const rows = [...m.values()].map(r => { const p = one('SELECT name, code FROM products WHERE barcode = ?', r.barcode) || {}; return { ...r, name: p.name || r.name || '', code: p.code || r.code || '', qty: round3(r.counted - r.out + r.inn) }; });
+  rows.sort((a, b) => (a.name || '~').localeCompare(b.name || '~', 'tr'));
+  return { rows, base: base ? { id: base.id, closed_at: base.closed_at, ...(one('SELECT no, name FROM counts WHERE id = ?', base.id) || {}) } : null };
+}
+app.get('/api/stock', wrap(auth), wrap((req, res) => {
+  const loc = one('SELECT * FROM locations WHERE id = ?', String(req.query.location || '')); if (!loc) return res.status(400).json({ error: 'Lokasyon seçin' });
+  res.json({ location: { id: loc.id, name: loc.name }, ...stockRows(loc.id), at: now() });
+}));
+function deliveryRows(where = '', ...p) {
+  return all(`SELECT d.*, l.name location_name, u.name user_name, (SELECT COUNT(*) FROM delivery_items i WHERE i.delivery_id = d.id) lines,
+    (SELECT COALESCE(SUM(qty),0) FROM delivery_items i WHERE i.delivery_id = d.id) total FROM deliveries d LEFT JOIN locations l ON l.id = d.location_id LEFT JOIN users u ON u.id = d.user_id ${where} ORDER BY d.at DESC`, ...p);
+}
+const deliveryOut = id => { const d = deliveryRows('WHERE d.id = ?', id)[0]; if (!d) return null; d.items = all('SELECT barcode, code, name, qty FROM delivery_items WHERE delivery_id = ? ORDER BY id', id); return d; };
+/* elden teslim: aynı cid ikinci kez gelirse (çevrimdışı tekrar gönderim) yeni kayıt açılmaz */
+function createDelivery(user, b) {
+  const cid = str(b.cid, 60) || newId();
+  const ex = one('SELECT id FROM deliveries WHERE cid = ?', cid); if (ex) return { dup: true, delivery: deliveryOut(ex.id) };
+  const loc = one('SELECT * FROM locations WHERE id = ?', b.location_id); if (!loc) throw Object.assign(new Error('Lokasyon bulunamadı'), { status: 400 });
+  const merged = new Map();
+  for (const it of Array.isArray(b.items) ? b.items.slice(0, 500) : []) {
+    let bc = normCode(it.barcode); if (!bc) continue;
+    if (isItemCode(bc) && !one('SELECT 1 x FROM products WHERE barcode = ?', bc)) { const p = one('SELECT barcode FROM products WHERE upper(code) = ?', trUpper(bc)); if (p) bc = p.barcode; }
+    const q = round3(num(it.qty, 1)); if (!(q > 0) || q > 1e6) continue;
+    const cur = merged.get(bc) || { barcode: bc, qty: 0, name: str(it.name, 200), code: str(it.code, 60) }; cur.qty = round3(cur.qty + q); merged.set(bc, cur);
+  }
+  if (!merged.size) throw Object.assign(new Error('Teslim edilecek ürün yok'), { status: 400 });
+  const t = now(); let at = Math.round(num(b.at, t));
+  if (!(at > t - 30 * 864e5 && at < t + 5 * 60e3)) at = t; // cihaz saati makul değilse sunucu saati
+  const offline = at < t - 2 * 60e3 ? 1 : 0; // 2 dakikadan eski: telefonda bekleyip sonradan aktarılmış
+  return tx(() => {
+    const id = newId(); const no = one('SELECT COALESCE(MAX(no), 0) + 1 n FROM deliveries').n;
+    run('INSERT INTO deliveries(id, no, cid, location_id, customer, phone, note, status, user_id, at, synced_at, offline) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+      id, no, cid, loc.id, str(b.customer, 120) || null, str(b.phone, 30) || null, str(b.note, 500) || null, 'tamam', user.id, at, t, offline);
+    for (const it of merged.values()) {
+      const p = one('SELECT name, code FROM products WHERE barcode = ?', it.barcode) || {};
+      if (!p.name && it.name) upsertProduct({ barcode: it.barcode, name: it.name, code: it.code }, false);
+      run('INSERT INTO delivery_items(delivery_id, barcode, code, name, qty) VALUES(?,?,?,?,?)', id, it.barcode, p.code || it.code || null, p.name || it.name || '', it.qty);
+      run('INSERT INTO stock_moves(location_id, barcode, qty, kind, ref_id, user_id, at, created_at) VALUES(?,?,?,?,?,?,?,?)', loc.id, it.barcode, -it.qty, 'elden_teslim', id, user.id, at, t);
+    }
+    return { delivery: deliveryOut(id) };
+  });
+}
+app.post('/api/deliveries', json('300kb'), wrap(auth), wrap((req, res) => {
+  try { const r = createDelivery(req.user, req.body); if (!r.dup) broadcast({ type: 'delivery', delivery: r.delivery }); res.json(r); }
+  catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+}));
+/* çevrimdışı biriken teslimler toplu */
+app.post('/api/deliveries/batch', json('2mb'), wrap(auth), wrap((req, res) => {
+  const out = [];
+  for (const b of Array.isArray(req.body.deliveries) ? req.body.deliveries.slice(0, 300) : []) {
+    try { const r = createDelivery(req.user, b); out.push({ cid: b.cid, ok: true, id: r.delivery.id, no: r.delivery.no }); if (!r.dup) broadcast({ type: 'delivery', delivery: r.delivery }); }
+    catch (e) { out.push({ cid: b.cid, ok: false, error: e.message }); }
+  }
+  res.json({ results: out });
+}));
+app.get('/api/deliveries', wrap(auth), wrap((req, res) => {
+  const w = []; const p = [];
+  if (req.query.location && validId(req.query.location)) { w.push('d.location_id = ?'); p.push(req.query.location); }
+  const from = num(req.query.from, 0), to = num(req.query.to, 0);
+  if (from) { w.push('d.at >= ?'); p.push(from); } if (to) { w.push('d.at < ?'); p.push(to); }
+  const rows = deliveryRows(w.length ? 'WHERE ' + w.join(' AND ') : '', ...p).slice(0, 500);
+  res.json({ deliveries: rows });
+}));
+app.get('/api/deliveries/:id', wrap(auth), wrap((req, res) => { const d = deliveryOut(req.params.id); if (!d) return res.status(404).json({ error: 'Teslim bulunamadı' }); res.json({ delivery: d }); }));
+app.post('/api/deliveries/:id/cancel', wrap(auth), isAdmin, wrap((req, res) => {
+  const d = one('SELECT * FROM deliveries WHERE id = ?', req.params.id); if (!d) return res.status(404).json({ error: 'Teslim bulunamadı' });
+  if (d.status === 'iptal') return res.status(409).json({ error: 'Bu teslim zaten iptal edilmiş' });
+  tx(() => {
+    run("UPDATE deliveries SET status = 'iptal', cancelled_by = ?, cancelled_at = ? WHERE id = ?", req.user.id, now(), d.id);
+    // iade hareketi teslimle aynı zamana yazılır: stok, teslimden önceki haline döner
+    for (const it of all('SELECT * FROM delivery_items WHERE delivery_id = ?', d.id)) run('INSERT INTO stock_moves(location_id, barcode, qty, kind, ref_id, user_id, at, created_at) VALUES(?,?,?,?,?,?,?,?)', d.location_id, it.barcode, it.qty, 'teslim_iptal', d.id, req.user.id, d.at, now());
+  });
+  const out = deliveryOut(d.id); broadcast({ type: 'delivery', delivery: out }); res.json({ delivery: out });
+}));
+function deliveriesSheet(rows) {
+  const lines = [['Teslim No', 'Tarih', 'Lokasyon', 'Teslim Eden', 'Müşteri', 'Telefon', 'Not', 'Barkod', 'Madde Kodu', 'Ürün', 'Miktar', 'Durum', 'Aktarım']];
+  for (const d of rows) for (const i of all('SELECT * FROM delivery_items WHERE delivery_id = ? ORDER BY id', d.id))
+    lines.push([d.no, trTime(d.at), d.location_name || '', d.user_name || '', d.customer || '', d.phone || '', d.note || '', i.barcode, i.code || '', i.name || '', round3(i.qty), d.status === 'iptal' ? 'İptal' : 'Teslim edildi', d.offline ? `Çevrimdışı · ${trTime(d.synced_at)}` : 'Anında']);
+  return sheet(lines, [9, 17, 20, 18, 20, 14, 24, 16, 12, 40, 8, 13, 24]);
+}
+app.get('/api/excel/deliveries', wrap(auth), wrap((req, res) => {
+  const w = []; const p = []; const from = num(req.query.from, 0), to = num(req.query.to, 0);
+  if (from) { w.push('d.at >= ?'); p.push(from); } if (to) { w.push('d.at < ?'); p.push(to); }
+  if (req.query.location && validId(req.query.location)) { w.push('d.location_id = ?'); p.push(req.query.location); }
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, deliveriesSheet(deliveryRows(w.length ? 'WHERE ' + w.join(' AND ') : '', ...p)), 'Elden Teslim');
+  sendXlsx(res, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), `elden-teslim-${fileDay()}.xlsx`);
+}));
+function stockSheet(locIds) {
+  const lines = [['Lokasyon', 'Barkod', 'Madde Kodu', 'Ürün', 'Son Sayım', 'Elden Teslim', 'İade/İptal', 'Mevcut Stok']];
+  for (const l of locIds.map(id => one('SELECT id, name FROM locations WHERE id = ?', id)).filter(Boolean))
+    for (const r of stockRows(l.id).rows) lines.push([l.name, r.barcode, r.code, r.name, r.counted, r.out, r.inn, r.qty]);
+  return sheet(lines, [20, 16, 12, 40, 10, 12, 10, 12]);
+}
+app.get('/api/excel/stock', wrap(auth), wrap((req, res) => {
+  const ids = req.query.location && validId(req.query.location) ? [req.query.location] : all('SELECT id FROM locations WHERE active = 1 ORDER BY name').map(r => r.id);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, stockSheet(ids), 'Stok');
+  sendXlsx(res, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), `stok-${fileDay()}.xlsx`);
+}));
+app.get('/api/day-closes', wrap(auth), (req, res) => res.json({ days: all('SELECT day, at, summary, mailed FROM day_closes ORDER BY day DESC LIMIT 30').map(d => ({ ...d, summary: JSON.parse(d.summary || '{}') })) }));
+
 /* ---- ayarlar ---- */
 app.get('/api/settings', wrap(auth), isAdmin, wrap((req, res) => {
   const s = getSettings();
@@ -893,29 +1015,65 @@ app.get('/api/backup/excel', wrap(auth), isAdmin, wrap((req, res) => {
 app.post('/api/report/send', wrap(auth), isAdmin, wrap(async (req, res) => { const r = await dailyReport(true); if (!r || !r.ok) return res.status(502).json({ error: 'Rapor gönderilemedi: ' + ((r && (r.error || r.reason)) || 'alıcı yok') }); res.json({ ok: true }); }));
 
 /* günlük özet e-postası */
-async function dailyReport(force) {
-  const s = getSettings(); const to = notifyList(); if (!to.length || !mailEnabled()) return { ok: false, reason: 'no_recipient' };
-  const day = fileDay(); const day0 = Date.parse(day + 'T00:00:00+03:00');
-  if (!force) setSetting('lastDailyReport', day);
-  const closed = countSummary("WHERE c.closed_at >= ?", day0); const open = countSummary("WHERE c.status = 'acik'");
-  const newT = ticketRows('WHERE t.created_at >= ?', day0); const act = ticketRows("WHERE t.status IN ('acik','islemde','beklemede')");
-  const scans = one("SELECT COUNT(*) n FROM count_log WHERE at >= ? AND kind = 'scan' AND undone = 0", day0).n;
-  const list = (title, rows, fmt) => rows.length ? `<p style="margin:16px 0 6px;font-weight:700">${esc(title)} (${rows.length})</p><ul style="margin:0;padding-left:18px">${rows.slice(0, 25).map(r => `<li style="margin:3px 0">${fmt(r)}</li>`).join('')}</ul>` : '';
-  const html = mailLayout(`Günlük özet · ${new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'long' }).format(new Date())}`,
-    kv([['Bugünkü okutma', scans], ['Bugün biten sayım', closed.length], ['Devam eden sayım', open.length], ['Bugün açılan kayıt', newT.length], ['Açık arıza / talep', act.length]])
-    + list('Bugün tamamlanan sayımlar', closed, c => `#${c.no} ${esc(c.name)} · ${esc(c.location_name || '')} — <b>${c.lines}</b> çeşit / <b>${round3(c.total)}</b>`)
-    + list('Devam eden sayımlar', open, c => `#${c.no} ${esc(c.name)} · ${c.lines} çeşit`)
-    + list('Açık arıza ve talepler', act, t => `<b>${esc(tLabel(t))}</b> ${esc(t.title)} · ${esc(T_STATUS[t.status])}${t.location_name ? ' · ' + esc(t.location_name) : ''}`),
-    baseUrl() ? { url: baseUrl(), label: 'Uygulamayı aç' } : null);
-  return sendMail({ to, subject: `${s.appName} · günlük özet ${day.split('-').reverse().join('.')}`, html, text: `Bugün ${scans} okutma, ${closed.length} sayım tamamlandı, ${act.length} açık kayıt.` });
+/* ---- gün sonu: her gece 00:00'dan sonra biten günün özeti kaydedilir ve e-postayla (Excel ekli) gönderilir ----
+   Telefonlar 00:00'da bekleyen işlemleri aktarır; rapor, bu aktarımlar gelsin diye 00:30'da hazırlanır. Sonradan gelen eski tarihli işlemler ertesi günün raporunda "geç aktarılan" olarak ayrıca listelenir. */
+const dayStart = d => Date.parse(d + 'T00:00:00+03:00');
+const prevDay = d => fileDay(dayStart(d) - 12 * 3600e3);
+function buildDayClose(day) {
+  const d0 = dayStart(day), d1 = d0 + 864e5;
+  const dels = deliveryRows("WHERE d.at >= ? AND d.at < ?", d0, d1);
+  const late = deliveryRows("WHERE d.at < ? AND d.synced_at >= ? AND d.synced_at < ?", d0, d0, d1);
+  const ok = dels.filter(d => d.status === 'tamam');
+  const closed = countSummary("WHERE c.closed_at >= ? AND c.closed_at < ?", d0, d1);
+  const scans = one("SELECT COUNT(*) n FROM count_log WHERE at >= ? AND at < ? AND kind = 'scan' AND undone = 0", d0, d1).n;
+  const newT = ticketRows('WHERE t.created_at >= ? AND t.created_at < ?', d0, d1); const act = ticketRows("WHERE t.status IN ('acik','islemde','beklemede')");
+  const summary = { deliveries: ok.length, deliveredQty: round3(ok.reduce((a, d) => a + d.total, 0)), cancelled: dels.length - ok.length, offline: dels.filter(d => d.offline).length, late: late.length, counts: closed.length, scans, newTickets: newT.length, openTickets: act.length };
+  return { day, d0, dels, late, closed, newT, act, summary };
 }
-setInterval(() => {
+async function runDayClose(day, { force } = {}) {
+  const r = buildDayClose(day);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, deliveriesSheet(r.dels), 'Elden Teslim');
+  if (r.late.length) XLSX.utils.book_append_sheet(wb, deliveriesSheet(r.late), 'Geç Aktarılan');
+  XLSX.utils.book_append_sheet(wb, sheet([['No', 'Sayım', 'Lokasyon', 'Bitiş', 'Çeşit', 'Toplam'], ...r.closed.map(c => [c.no, c.name, c.location_name || '', trTime(c.closed_at), c.lines, round3(c.total)])], [6, 36, 20, 17, 8, 10]), 'Biten Sayımlar');
+  XLSX.utils.book_append_sheet(wb, stockSheet(all('SELECT id FROM locations WHERE active = 1 ORDER BY name').map(x => x.id)), 'Güncel Stok');
+  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  const trDay = day.split('-').reverse().join('.'); const S2 = r.summary;
+  const list = (title, rows, fmt) => rows.length ? `<p style="margin:16px 0 6px;font-weight:700">${esc(title)} (${rows.length})</p><ul style="margin:0;padding-left:18px">${rows.slice(0, 30).map(x => `<li style="margin:3px 0">${fmt(x)}</li>`).join('')}</ul>` : '';
+  const html = mailLayout(`Gün sonu · ${trDay}`,
+    kv([['Elden teslim', `${S2.deliveries} teslim · ${S2.deliveredQty} adet`], ['İptal edilen teslim', S2.cancelled || ''], ['Çevrimdışı yapılıp aktarılan', S2.offline || ''], ['Geç aktarılan (önceki günler)', S2.late || ''], ['Okutma', S2.scans], ['Biten sayım', S2.counts], ['Açılan arıza / talep', S2.newTickets], ['Açık arıza / talep', S2.openTickets]])
+    + list('Elden teslimler', r.dels, d => `#${d.no} · ${esc(d.location_name || '')} · ${d.lines} ürün / ${round3(d.total)} adet · ${esc(d.user_name || '')}${d.customer ? ' · ' + esc(d.customer) : ''}${d.status === 'iptal' ? ' <b>(iptal)</b>' : ''}`)
+    + list('Geç aktarılanlar', r.late, d => `#${d.no} · ${trTime(d.at)} · ${esc(d.user_name || '')}`)
+    + list('Biten sayımlar', r.closed, c => `#${c.no} ${esc(c.name)} — ${c.lines} çeşit / ${round3(c.total)}`)
+    + '<p style="color:#5A6B68;font-size:13px;margin-top:14px">Ayrıntılar ve güncel stok ekteki Excel dosyasındadır.</p>', baseUrl() ? { url: baseUrl(), label: 'Uygulamayı aç' } : null);
+  let mailed = 0;
+  if (getSettings().dailyReport === '1' && notifyList().length && mailEnabled()) {
+    const m = await sendMail({ to: notifyList(), subject: `${appName()} · gün sonu ${trDay} · ${S2.deliveries} teslim, ${S2.counts} sayım`, html, text: `Gün sonu ${trDay}: ${S2.deliveries} elden teslim, ${S2.counts} sayım.`, attachments: [{ filename: `gun-sonu-${day}.xlsx`, content: buf, contentType: XLSX_MIME }] });
+    mailed = m.ok ? 1 : 0;
+  }
+  if (!force) { // elle gönderilen ara rapor gün sonu kaydı sayılmaz
+    run('INSERT INTO day_closes(day, at, summary, mailed) VALUES(?,?,?,?) ON CONFLICT(day) DO UPDATE SET at = excluded.at, summary = excluded.summary, mailed = excluded.mailed', day, now(), JSON.stringify(S2), mailed);
+    broadcast({ type: 'day-close', day });
+  }
+  return { ok: true, mailed, summary: S2, buf };
+}
+async function dailyReport() { const r = await runDayClose(fileDay(), { force: true }); return r.mailed ? { ok: true } : { ok: false, reason: mailEnabled() ? 'no_recipient' : 'no_mail' }; }
+app.get('/api/excel/day/:day', wrap(auth), wrap(async (req, res) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(req.params.day)) return res.status(400).json({ error: 'Tarih geçersiz' });
+  const r = buildDayClose(req.params.day); const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, deliveriesSheet(r.dels), 'Elden Teslim'); if (r.late.length) XLSX.utils.book_append_sheet(wb, deliveriesSheet(r.late), 'Geç Aktarılan');
+  sendXlsx(res, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), `gun-sonu-${req.params.day}.xlsx`);
+}));
+let dayCloseBusy = false;
+setInterval(async () => {
+  if (dayCloseBusy) return;
   try {
-    const s = getSettings(); if (s.dailyReport !== '1') return;
-    const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Istanbul', hour: '2-digit', hour12: false }).format(new Date())) % 24;
-    if (h >= Number(s.dailyReportHour || 18) && s.lastDailyReport !== fileDay()) dailyReport(false);
-  } catch (e) { console.warn('Günlük rapor', e.message); }
-}, 5 * 60e3).unref();
+    const t = new Date(); const hm = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit', hour12: false }).format(t).split(':').map(Number);
+    const mins = (hm[0] % 24) * 60 + hm[1]; if (mins < 30) return; // 00:30'u bekle
+    const day = prevDay(fileDay()); if (one('SELECT 1 x FROM day_closes WHERE day = ?', day)) return;
+    dayCloseBusy = true; await runDayClose(day); console.log('Gün sonu hazırlandı:', day);
+  } catch (e) { console.warn('Gün sonu', e.message); } finally { dayCloseBusy = false; }
+}, 60e3).unref();
 
 /* ---------------- statik dosyalar ---------------- */
 app.use('/api', (req, res) => res.status(404).json({ error: 'Bulunamadı' }));
