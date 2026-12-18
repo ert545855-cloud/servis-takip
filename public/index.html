@@ -43,7 +43,7 @@
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 [hidden]{display:none!important}
-body{background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.45;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);background-image:var(--bg-img,none);background-attachment:fixed;color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.45;-webkit-tap-highlight-color:transparent;min-height:100vh}
 button,input,select,textarea{font:inherit;color:inherit}
 a{color:var(--accent)}
 h1,h2,h3{font-family:var(--f-display);margin:0;letter-spacing:-.01em}
@@ -85,7 +85,7 @@ main{min-width:0;padding:22px 26px 60px;max-width:1240px;width:100%}
 /* bileşenler */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:9px 14px;font-weight:600;cursor:pointer;text-decoration:none;color:var(--fg);white-space:nowrap;min-height:40px}
 .btn:hover{border-color:var(--faint)}
-.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);box-shadow:var(--glow,none)}
 .btn.pri:hover{filter:brightness(1.07)}
 .btn.bad{color:var(--bad)} .btn.bad.fill{background:var(--bad);border-color:var(--bad);color:#fff}
 .btn.ghost{background:none;border-color:transparent}
@@ -242,7 +242,23 @@ table.t tr:last-child td{border-bottom:0}
 .dcard{padding:12px 14px}.dc-h{display:flex;align-items:center;gap:10px}
 .dc-items{margin-top:8px;border-top:1px solid var(--line-2);padding-top:6px}.dc-items>div{display:flex;gap:8px;align-items:baseline;padding:3px 0;flex-wrap:wrap}.dc-items .q{font-weight:800;min-width:34px;color:#B4501F}.dc-items .nm{flex:1;min-width:0;font-weight:600}
 .confirm-list{max-height:40vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin-top:4px}.confirm-list>div{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--line-2)}.confirm-list>div:last-child{border-bottom:0}.confirm-list .q{font-weight:800;font-size:17px;min-width:40px;color:#B4501F}
-.up{text-transform:uppercase}.up::placeholder{text-transform:none}
+.up{text-transform:uppercase}
+[data-th] #auth{background:var(--side-bg);background-image:var(--bg-img)}
+[data-th=neon] .nav a.on{box-shadow:inset 3px 0 0 var(--accent),0 0 12px color-mix(in srgb,var(--accent) 35%,transparent)}
+[data-th=neon] .page-head h1,[data-th=neon] .stat .v{text-shadow:0 0 14px color-mix(in srgb,var(--accent) 45%,transparent)}
+[data-th=neon] .tabbar a.on{color:var(--accent);text-shadow:0 0 10px var(--accent)}
+[data-th] .nav a.on{box-shadow:inset 3px 0 0 var(--accent)}
+.th-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+.th-tile{border:2px solid var(--line);border-radius:14px;padding:6px;background:var(--surface);cursor:pointer;display:flex;flex-direction:column;gap:6px;color:var(--fg)}
+.th-tile.on{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 30%,transparent)}
+.th-prev{display:flex;height:84px;border-radius:9px;overflow:hidden;border:1px solid rgba(0,0,0,.08)}
+.th-side{width:22%;display:flex;flex-direction:column;gap:5px;padding:7px 5px}.th-side i{display:block;height:5px;border-radius:3px;background:rgba(255,255,255,.35)}
+.th-body{flex:1;padding:9px 8px;display:flex;flex-direction:column;gap:7px}
+.th-card{border-radius:6px;padding:6px;display:flex;flex-direction:column;gap:4px}.th-card b{display:block;height:5px;border-radius:3px;opacity:.85}
+.th-btn{height:12px;width:55%;border-radius:5px}
+.th-name{font-weight:700;font-size:13.5px;text-align:center}
+.th-custom{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin-top:10px}
+.th-custom input[type=color]{width:100%;height:42px;border:1px solid var(--line);border-radius:9px;padding:3px;background:var(--surface)}.up::placeholder{text-transform:none}
 .big-in{font-size:24px!important;font-weight:800}
 .optrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;padding:6px 11px;font-size:13.5px;font-weight:600;cursor:pointer;background:var(--surface)}
@@ -305,6 +321,73 @@ const ago=ms=>{if(!ms)return'';const s=(Date.now()-ms)/1e3;if(s<45)return'az ön
 const initials=n=>String(n||'?').split(/\s+/).filter(Boolean).slice(0,2).map(x=>x[0]).join('').toLocaleUpperCase('tr-TR');
 const rid=()=>Math.random().toString(36).slice(2)+Date.now().toString(36);
 const LS={get(k,d){try{const v=localStorage.getItem(k.startsWith('c:')?'sayim-'+k:k);return v==null?d:JSON.parse(v)}catch(_){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(_){}if(k.startsWith('sayim-q-')&&typeof OFF!=='undefined'){clearTimeout(LS._m);LS._m=setTimeout(()=>OFF.mirror(),300)}}};
+
+/* ---------------- temalar ----------------
+   Her kullanıcı kendi temasını seçer (ilk girişte sorulur, Ayarlar → Görünüm'den değişir). Seçim hesaba ve telefona kaydedilir.
+   Tema: hazır bir ad ya da "custom:{...}" (kendi renkleri). */
+const THEMES={
+  petrol:{ad:'Petrol',mode:'light',accent:'#0D6B68',bg:'#EDF1F0',side:'#0F2E2C',dot:'#5FD3CB'},
+  gece:{ad:'Gece',mode:'dark',accent:'#3DB5AE',bg:'#0E1514',surface:'#151F1E',side:'#091312',dot:'#3DB5AE'},
+  pembe:{ad:'Pembe',mode:'light',accent:'#D6336C',bg:'#FFF0F6',side:'#5C1A3A',bgImg:'linear-gradient(160deg,#FFD6E7 0%,#FFF0F6 45%,#FFF8FB 100%)',dot:'#FF8FB8'},
+  sakura:{ad:'Sakura',mode:'light',accent:'#E64980',bg:'#FFF5F9',side:'#3B1E54',bgImg:'linear-gradient(135deg,#FFDEEB 0%,#F3D9FA 50%,#E5DBFF 100%)',dot:'#F783AC'},
+  lavanta:{ad:'Lavanta',mode:'light',accent:'#7048E8',bg:'#F3F0FF',side:'#2B1B5A',bgImg:'linear-gradient(160deg,#E5DBFF 0%,#F3F0FF 60%)',dot:'#B197FC'},
+  okyanus:{ad:'Okyanus',mode:'light',accent:'#1C7ED6',bg:'#EAF4FF',side:'#0B2545',bgImg:'linear-gradient(160deg,#C5E4FF 0%,#EAF4FF 55%,#F4FAFF 100%)',dot:'#74C0FC'},
+  gunbatimi:{ad:'Gün batımı',mode:'light',accent:'#E8590C',bg:'#FFE8D6',side:'#3B1D4A',bgImg:'linear-gradient(135deg,#FFB86B 0%,#FF6F91 50%,#B15EFF 100%)',dot:'#FF9A56',vivid:1},
+  tropik:{ad:'Tropik',mode:'light',accent:'#0CA678',bg:'#E6FCF5',side:'#073B3A',bgImg:'linear-gradient(135deg,#63E6BE 0%,#3BC9DB 45%,#FFD43B 100%)',dot:'#38D9A9',vivid:1},
+  neonPembe:{ad:'Neon pembe',mode:'dark',accent:'#FF2BD6',accentFg:'#1A0015',bg:'#0D0614',surface:'#1A0F24',side:'#10061A',neon:1,bgImg:'radial-gradient(900px 500px at 10% -10%,rgba(255,43,214,.28),transparent 60%),radial-gradient(800px 600px at 110% 110%,rgba(124,58,237,.30),transparent 60%)',dot:'#FF2BD6'},
+  neonYesil:{ad:'Neon yeşil',mode:'dark',accent:'#39FF88',accentFg:'#021A0B',bg:'#050C08',surface:'#0F1A14',side:'#06100A',neon:1,bgImg:'radial-gradient(900px 500px at 0% 0%,rgba(57,255,136,.20),transparent 60%),radial-gradient(700px 500px at 100% 100%,rgba(0,229,255,.16),transparent 60%)',dot:'#39FF88'},
+  neonMavi:{ad:'Neon mavi',mode:'dark',accent:'#00E5FF',accentFg:'#001A1F',bg:'#050A14',surface:'#0E1626',side:'#070D1A',neon:1,bgImg:'radial-gradient(900px 500px at 100% 0%,rgba(0,229,255,.22),transparent 60%),radial-gradient(800px 600px at 0% 100%,rgba(255,0,153,.16),transparent 60%)',dot:'#00E5FF'},
+  neonSari:{ad:'Neon sarı',mode:'dark',accent:'#FFE600',accentFg:'#1A1600',bg:'#0B0A05',surface:'#1A180C',side:'#0D0C05',neon:1,bgImg:'radial-gradient(900px 500px at 0% 0%,rgba(255,230,0,.18),transparent 60%),radial-gradient(800px 600px at 100% 100%,rgba(255,90,0,.18),transparent 60%)',dot:'#FFE600'},
+};
+const mix=(a,p,b)=>`color-mix(in srgb, ${a} ${p}%, ${b})`;
+function themeVars(t){const d=t.mode==='dark';const acc=t.accent;const surf=t.surface||(d?'#171B22':'#FFFFFF');const side=t.side||(d?'#0A0D12':'#1E2430');
+  const v={'--bg':t.bg||(d?'#0E1116':'#F1F3F5'),'--surface':surf,'--surface-2':mix(acc,d?7:5,d?surf:'#F6F7F8'),'--line':d?mix(acc,14,'#2A313B'):mix(acc,10,'#D9DEE3'),'--line-2':d?'#20262E':mix(acc,6,'#E9ECEF'),
+    '--fg':d?'#ECEFF4':'#16181D','--muted':d?'#A3ACB8':'#5C6570','--faint':d?'#6F7985':'#8C959F',
+    '--accent':acc,'--accent-fg':t.accentFg||(d?'#0A0A0A':'#FFFFFF'),'--accent-soft':mix(acc,d?20:16,surf),
+    '--side-bg':side,'--side-fg':'#F1F3F5','--side-muted':mix('#F1F3F5',60,side),'--side-active':mix(acc,d?28:34,side),'--side-line':mix('#FFFFFF',10,side),
+    '--ok':d?'#62C26D':'#2E7D3A','--ok-soft':d?'#173222':'#DDF0DF','--warn':d?'#E5A33E':'#A86300','--warn-soft':d?'#3A2B12':'#FBEBD2','--bad':d?'#F06C5F':'#C0352A','--bad-soft':d?'#3E1B18':'#F9DEDA','--info':d?'#78A2E8':'#3A67B0','--info-soft':d?'#18243A':'#DCE6F6',
+    '--bg-img':t.bgImg||'none','--glow':t.neon?`0 0 14px ${mix(acc,70,'transparent')}, 0 0 2px ${acc}`:'none',
+    '--shadow':t.neon?`0 0 0 1px ${mix(acc,22,'transparent')}, 0 6px 24px ${mix(acc,12,'transparent')}`:(d?'0 1px 2px rgba(0,0,0,.4)':'0 1px 2px rgba(16,40,38,.06),0 2px 8px rgba(16,40,38,.05)'),
+    '--scrim':d?'rgba(0,0,0,.65)':'rgba(8,20,19,.5)'};
+  if(t.vivid)v['--surface-2']=mix(acc,6,'#FFFFFF');
+  return v}
+function parseTheme(str){if(!str)return null;if(THEMES[str])return {id:str,...THEMES[str]};
+  if(String(str).startsWith('custom:')){try{const c=JSON.parse(str.slice(7));if(/^#[0-9a-f]{6}$/i.test(c.accent))return {id:'custom',ad:'Kendi renklerim',mode:c.mode==='dark'?'dark':'light',accent:c.accent,
+    bg:c.mode==='dark'?'#0E1116':mix(c.accent,8,'#F4F5F7'),side:mix(c.accent,c.mode==='dark'?18:30,'#0B0D12'),neon:c.mode==='dark'&&c.bgStyle==='neon',
+    bgImg:c.bgStyle==='canli'?`linear-gradient(135deg,${c.accent} 0%,${/^#[0-9a-f]{6}$/i.test(c.accent2||'')?c.accent2:'#FF6F91'} 100%)`:c.bgStyle==='neon'?`radial-gradient(900px 500px at 0% 0%,${mix(c.accent,26,'transparent')},transparent 60%),radial-gradient(800px 600px at 100% 100%,${mix(/^#[0-9a-f]{6}$/i.test(c.accent2||'')?c.accent2:c.accent,22,'transparent')},transparent 60%)`:'none',vivid:c.bgStyle==='canli'}}catch(_){}}
+  return null}
+/* temayı uygula: boş = varsayılan (telefon koyu moddaysa koyu petrol) */
+function applyTheme(str,save){const t=parseTheme(str);const root=document.documentElement;
+  for(const k of [...root.style])if(k.startsWith('--'))root.style.removeProperty(k);
+  root.removeAttribute('data-th');root.style.colorScheme='';
+  if(t){const v=themeVars(t);for(const k in v)root.style.setProperty(k,v[k]);root.setAttribute('data-th',t.neon?'neon':t.mode);root.style.colorScheme=t.mode}
+  const meta=document.querySelector('meta[name=theme-color]');if(meta)meta.setAttribute('content',t?(t.side&&!t.side.startsWith('color-mix')?t.side:t.mode==='dark'?'#0A0D12':'#1E2430'):'#0F2E2C');
+  if(save!==false)LS.set('sayim-theme',str||'')}
+applyTheme(LS.get('sayim-theme',''),false); // giriş ekranı dahil son seçilen tema hemen gelsin
+function themeTile(id,t,cur){const v=themeVars(t);return `<button type="button" class="th-tile${cur===id?' on':''}" data-th="${esc(id)}" aria-label="${esc(t.ad)}">
+  <span class="th-prev" style="background:${v['--bg']};background-image:${v['--bg-img']}"><span class="th-side" style="background:${v['--side-bg']}"><i style="background:${t.dot||t.accent}"></i><i></i><i></i></span>
+  <span class="th-body"><span class="th-card" style="background:${v['--surface']};box-shadow:${t.neon?v['--shadow']:'0 1px 3px rgba(0,0,0,.12)'}"><b style="background:${v['--fg']}"></b><b style="background:${v['--muted']};width:60%"></b></span><span class="th-btn" style="background:${t.accent};box-shadow:${v['--glow']}"></span></span></span>
+  <span class="th-name">${esc(t.ad)}</span></button>`}
+/* tema seçici: ilk girişte ve Ayarlar → Görünüm'de */
+function themePicker(first){const orig=S.me.theme||LS.get('sayim-theme','');let sel=orig||'petrol';
+  const cur0=parseTheme(orig);const cst=orig.startsWith('custom:')?JSON.parse(orig.slice(7)):{accent:'#FF2BD6',accent2:'#7C3AED',mode:'dark',bgStyle:'neon'};
+  const m=modal({title:first?'Hoş geldin! Temanı seç 🎨':'Görünüm',wide:true,body:`${first?'<p class="muted" style="margin:0 0 12px">Uygulamanın renklerini seç. İstediğin zaman Ayarlar → Görünüm’den değiştirebilirsin.</p>':''}
+    <div class="th-grid">${Object.entries(THEMES).map(([id,t])=>themeTile(id,t,sel)).join('')}</div>
+    <div class="ig" style="margin-top:14px;padding:12px"><b>🎨 Kendi renklerim</b>
+      <div class="th-custom"><label class="f">Ana renk<input type="color" id="tc-a" value="${esc(cst.accent)}"></label><label class="f">İkinci renk<input type="color" id="tc-b" value="${esc(cst.accent2||'#7C3AED')}"></label>
+      <label class="f">Mod<select class="in" id="tc-m"><option value="light"${cst.mode!=='dark'?' selected':''}>Açık</option><option value="dark"${cst.mode==='dark'?' selected':''}>Koyu</option></select></label>
+      <label class="f">Arka plan<select class="in" id="tc-s"><option value="duz"${cst.bgStyle==='duz'?' selected':''}>Düz</option><option value="canli"${cst.bgStyle==='canli'?' selected':''}>Canlı geçiş</option><option value="neon"${cst.bgStyle==='neon'?' selected':''}>Neon ışık (koyu modda)</option></select></label></div>
+      <button type="button" class="btn sm" id="tc-try" style="margin-top:8px">Kendi renklerimi dene</button></div>`,
+    actions:`${first?'<button class="btn" data-skip>Varsayılanla devam</button>':'<button class="btn" data-c>Vazgeç</button>'}<button class="btn pri" data-ok>Bu temayı kullan</button>`,onClose:()=>{if(!m._saved)applyTheme(orig,false)}});
+  const mark=()=>m.querySelectorAll('.th-tile').forEach(b=>b.classList.toggle('on',b.dataset.th===sel));
+  m.querySelectorAll('.th-tile').forEach(b=>b.onclick=()=>{sel=b.dataset.th;applyTheme(sel,false);mark()});
+  const custom=()=>'custom:'+JSON.stringify({accent:m.q('#tc-a').value,accent2:m.q('#tc-b').value,mode:m.q('#tc-m').value,bgStyle:m.q('#tc-s').value});
+  m.q('#tc-try').onclick=()=>{sel=custom();applyTheme(sel,false);mark()};
+  ['#tc-a','#tc-b','#tc-m','#tc-s'].forEach(id=>m.q(id).oninput=()=>{if(sel.startsWith('custom:')){sel=custom();applyTheme(sel,false)}});
+  if(orig.startsWith('custom:'))mark();
+  const save=async v=>{m._saved=true;applyTheme(v);S.me.theme=v;m.close();try{await api('PATCH','/api/me',{theme:v})}catch(_){}};
+  m.q('[data-ok]').onclick=()=>{save(sel);toast('Tema kaydedildi')};
+  const sk=m.q('[data-skip]');if(sk)sk.onclick=()=>save('petrol');const c=m.q('[data-c]');if(c)c.onclick=()=>m.close()}
 
 /* simgeler */
 const IC={
@@ -506,11 +589,13 @@ $('logout-btn').onclick=async()=>{try{await api('POST','/api/logout')}catch(_){}
 async function start(){
   const rm=location.hash.match(/^#\/sifre\/([a-f0-9]{20,100})/);if(rm){showAuth('reset',rm[1]);return}
   try{const b=await api('GET','/api/bootstrap');Object.assign(S,{me:b.me,users:b.users,locations:b.locations,appName:b.appName,mail:b.mail,productCount:b.productCount})}catch(e){if(e.status!==401){$('boot').textContent='Sunucuya ulaşılamadı. Sayfayı yenileyin.'}return}
+  if(S.me.theme)applyTheme(S.me.theme);
   calcPending();setTimeout(()=>{loadZW().catch(()=>{})},400); // okuyucu motoru önceden hazır olsun
   if(!OFF.inited){OFF.inited=true;OFF.init()}OFF.badge();setTimeout(()=>OFF.prefetch(),3000);
   $('auth').hidden=true;$('boot').hidden=true;$('app').hidden=false;
   document.title=S.appName;$('brand-name').textContent=S.appName;$('me-name').textContent=S.me.name;$('me-role').textContent=S.me.role==='admin'?'Yönetici':'Kullanıcı';
   openEvents();refreshTicketBadge();route();
+  if(!S.me.theme&&!S.offline)setTimeout(()=>themePicker(true),500);
 }
 /* canlı olaylar */
 function openEvents(){closeEvents();const es=new EventSource('/api/events');S.es=es;
@@ -1266,6 +1351,7 @@ async function viewSettings(v){
   <div class="grid">
     <div class="card pad"><h3 style="font-size:16px;margin-bottom:12px">${ic('user',18)} Hesabım</h3><form class="form" id="me-f"><label class="f">Ad soyad<input class="in" name="name" value="${esc(S.me.name)}"></label><label class="f">E-posta<input class="in" name="email" type="email" value="${esc(S.me.email)}"><span class="h">Size atanan kayıtların bildirimleri bu adrese gelir</span></label>
     <label class="f">Lokasyonum<select class="in" name="location_id">${locOptions(S.me.location_id,'Otomatik (ürünün bulunduğu lokasyon)')}</select><span class="h">Elden teslimde stok bu lokasyondan düşülür</span></label><div><button class="btn pri">Kaydet</button></div></form></div>
+    <div class="card pad"><h3 style="font-size:16px;margin-bottom:6px">🎨 Görünüm</h3><p class="small muted" style="margin:0 0 10px">Tema: <b>${esc((parseTheme(S.me.theme)||{ad:'Petrol'}).ad)}</b> · pembe, neon, canlı arka planlar ya da kendi renkleriniz</p><button class="btn pri" id="th-open">Temayı değiştir</button></div>
     <div class="card pad"><h3 style="font-size:16px;margin-bottom:12px">${ic('lock',18)} Şifre değiştir</h3><form class="form" id="pw-f"><label class="f">Mevcut şifre<input class="in" name="current" type="password" autocomplete="current-password" required></label><label class="f">Yeni şifre<input class="in" name="password" type="password" minlength="6" autocomplete="new-password" required></label><div><button class="btn pri">Şifreyi değiştir</button></div></form></div>
     ${st?`<div class="card pad"><h3 style="font-size:16px;margin-bottom:12px">Uygulama</h3><form class="form" id="app-f"><label class="f">Uygulama adı<input class="in" name="appName" value="${esc(st.settings.appName)}"></label><div><button class="btn pri">Kaydet</button></div></form>
       <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line-2)"><b>Yedek</b><p class="small muted" style="margin:4px 0 10px">Tüm lokasyon, ürün, sayım ve arıza/talep kayıtlarını tek Excel dosyasında indirin.</p><button class="btn" id="bk">${ic('down',18)} Tam yedeği indir</button></div></div>`:''}
@@ -1282,6 +1368,7 @@ async function viewSettings(v){
       ${st.mailLog.length?`<details style="margin-top:14px"><summary class="small" style="cursor:pointer;font-weight:600">Son gönderimler (${st.mailLog.length})</summary><div class="list" style="margin-top:6px">${st.mailLog.map(l=>`<div class="row" style="padding:7px 0"><div class="main"><div class="ttl small">${l.ok?'✅':'⚠️'} ${esc(l.subject)}</div><div class="sub">${esc(l.recipients)} · ${fmtT(l.at)}${l.ok?'':' · '+esc(l.info)}</div></div></div>`).join('')}</div></details>`:''}</div>`:''}
     ${isAdmin()?usersCard():''}
   </div></div>`;
+  $('th-open').onclick=()=>themePicker(false);
   $('me-f').onsubmit=async e=>{e.preventDefault();try{const r=await api('PATCH','/api/me',Object.fromEntries(new FormData(e.target)));S.me=r.me;$('me-name').textContent=S.me.name;toast('Kaydedildi')}catch(er){fail(er)}};
   $('pw-f').onsubmit=async e=>{e.preventDefault();try{await api('POST','/api/me/password',Object.fromEntries(new FormData(e.target)));e.target.reset();toast('Şifre değiştirildi')}catch(er){fail(er)}};
   if(st){
@@ -1331,8 +1418,10 @@ function viewMore(v){v.innerHTML=head('Daha fazla')+installCard(true)+(S.pending
   <a class="row" href="#/kayitlar">${ic('tool')}<div class="main"><div class="ttl">Arıza & Talep</div><div class="sub">${S.openTickets?S.openTickets+' açık kayıt':'Kayıtlar'}</div></div></a>
   <a class="row" href="#/urunler">${ic('box')}<div class="main"><div class="ttl">Ürünler</div><div class="sub">Katalog, Excel’den yükleme</div></div></a>
   <a class="row" href="#/sayimlar">${ic('scan')}<div class="main"><div class="ttl">Tüm sayımlar</div><div class="sub">Geçmiş sayımlar, Excel raporu</div></div></a>
+  <a class="row" href="#" id="mo-th"><span style="font-size:20px;width:20px;text-align:center">🎨</span><div class="main"><div class="ttl">Görünüm / Tema</div><div class="sub">${esc((parseTheme(S.me.theme)||{ad:'Petrol'}).ad)}</div></div></a>
   <a class="row" href="#/ayarlar">${ic('gear')}<div class="main"><div class="ttl">Ayarlar</div><div class="sub">Hesabım, kullanıcılar, e-posta bildirimleri</div></div></a>
   <a class="row" href="#" id="mo-out">${ic('lock')}<div class="main"><div class="ttl">Çıkış yap</div><div class="sub">${esc(S.me.name)} (${esc(S.me.username)})</div></div></a></div>`;
+  $('mo-th').onclick=e=>{e.preventDefault();themePicker(false)};
   $('mo-out').onclick=async e=>{e.preventDefault();try{await api('POST','/api/logout')}catch(_){}showAuth()};bindInstall(v)}
 
 /* ---------------- telefona uygulama olarak yükleme ---------------- */

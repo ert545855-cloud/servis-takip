@@ -89,6 +89,7 @@ addCol('users', 'approved_by', 'TEXT');
 addCol('users', 'approved_at', 'INTEGER');
 addCol('users', 'note', 'TEXT');
 addCol('users', 'location_id', 'TEXT');
+addCol('users', 'theme', 'TEXT');
 db.exec(`CREATE TABLE IF NOT EXISTS tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, expires_at INTEGER NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(lower(email)) WHERE email IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_products_code ON products(code);
@@ -124,7 +125,7 @@ const round3 = n => Math.round(n * 1000) / 1000;
 const trUpper = s => String(s || '').toLocaleUpperCase('tr-TR');
 /* madde kodu: tek harf (K, Ş, E, Z, R, B, M…) ve 5–9 rakam, örn. M0046369 */
 const isItemCode = s => /^[A-Za-zÇĞİÖŞÜçğıöşü]{1,3}\d{5,9}$/.test(String(s || ''));
-const pub = u => u && ({ id: u.id, username: u.username, name: u.name, email: u.email || '', phone: u.phone || '', role: u.role, active: !!u.active, status: u.status || (u.active ? 'active' : 'disabled'), note: u.note || '', location_id: u.location_id || '', created_at: u.created_at });
+const pub = u => u && ({ id: u.id, username: u.username, name: u.name, email: u.email || '', phone: u.phone || '', role: u.role, active: !!u.active, status: u.status || (u.active ? 'active' : 'disabled'), note: u.note || '', location_id: u.location_id || '', theme: u.theme || '', created_at: u.created_at });
 /* yönetici e-postası: bu adresle kayıt olan hesap onay beklemeden yönetici olur */
 const ADMIN_EMAIL = String(process.env.ADMIN_EMAIL || 'basemirhan28@gmail.com').trim().toLowerCase();
 function trTime(ms) {
@@ -334,10 +335,12 @@ app.post('/api/me/password', json('10kb'), wrap(auth), wrap((req, res) => {
   res.json({ ok: true });
 }));
 app.patch('/api/me', json('10kb'), wrap(auth), wrap((req, res) => {
+  if (req.body.name === undefined && req.body.theme !== undefined) { run('UPDATE users SET theme = ? WHERE id = ?', str(req.body.theme, 400) || null, req.user.id); SESS.clear(); return res.json({ me: pub(one('SELECT * FROM users WHERE id = ?', req.user.id)) }); }
   const name = str(req.body.name, 80); const email = str(req.body.email, 190).toLowerCase();
   if (!name) return res.status(400).json({ error: 'Ad boş olamaz' });
   if (email && !validEmail(email)) return res.status(400).json({ error: 'E-posta adresi geçersiz' });
   run('UPDATE users SET name = ?, email = ? WHERE id = ?', name, email || null, req.user.id);
+  if (req.body.theme !== undefined) run('UPDATE users SET theme = ? WHERE id = ?', str(req.body.theme, 400) || null, req.user.id);
   if (req.body.location_id !== undefined) run('UPDATE users SET location_id = ? WHERE id = ?', req.body.location_id && one('SELECT 1 x FROM locations WHERE id = ?', req.body.location_id) ? req.body.location_id : null, req.user.id);
   SESS.clear();
   const u = one('SELECT * FROM users WHERE id = ?', req.user.id); broadcast({ type: 'user', user: pub(u) });
