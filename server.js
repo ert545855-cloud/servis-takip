@@ -67,11 +67,18 @@ const notifyList = () => [...new Set(String(getSettings().notifyEmails || '').sp
 /* ---------------- e-posta (SMTP veya Bird) ---------------- */
 const SMTP_HOST = process.env.SMTP_HOST || '';
 const BIRD_KEY = process.env.BIRD_API_KEY || '';
-const MAIL_FROM = process.env.MAIL_FROM || process.env.SMTP_USER || 'onboarding@messagebird.dev';
+// Bird'de gönderen adres doğrulanmış alan adından olmalı: mail.yigitoperasyon.store (Bird'de doğrulandı)
+const BIRD_DOMAIN = process.env.MAIL_DOMAIN || 'mail.yigitoperasyon.store';
+const MAIL_FROM = process.env.MAIL_FROM
+  || (process.env.SMTP_USER && process.env.SMTP_USER.includes('@') ? process.env.SMTP_USER : '')
+  || 'sayim@' + BIRD_DOMAIN;
 let smtp = null;
 if (SMTP_HOST && nodemailer) {
   const port = Number(process.env.SMTP_PORT || 465);
-  smtp = nodemailer.createTransport({ host: SMTP_HOST, port, secure: port === 465, auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS || '' } : undefined });
+  const birdSmtp = /smtp\.bird\.com$/i.test(SMTP_HOST);
+  const user = process.env.SMTP_USER || (birdSmtp ? 'bird' : '');
+  const pass = process.env.SMTP_PASS || (birdSmtp ? BIRD_KEY : '');
+  smtp = nodemailer.createTransport({ host: SMTP_HOST, port, secure: port === 465, auth: user ? { user, pass } : undefined });
 }
 const mailEnabled = () => !!(smtp || BIRD_KEY);
 const mailMode = () => (smtp ? 'SMTP (' + SMTP_HOST + ')' : BIRD_KEY ? 'Bird' : '');

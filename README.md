@@ -35,7 +35,7 @@
 | `DATA_DIR` | *(İsteğe bağlı)* Veritabanı klasörü |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | E-posta için SMTP (Hostinger e-posta: `smtp.hostinger.com`, port `465`) |
 | `MAIL_FROM` | Gönderen adres (SMTP'de genelde `SMTP_USER` ile aynı) |
-| `BIRD_API_KEY` | SMTP yerine Bird ile göndermek için |
+| `BIRD_API_KEY` | Bird ile göndermek için (anahtarda **emails** yetkisi olmalı). Gönderen varsayılan olarak `sayim@mail.yigitoperasyon.store` (Bird'de doğrulanmış alan adı). Bird SMTP isterseniz ayrıca `SMTP_HOST=eu1.smtp.bird.com` (anahtar `bk_us1_` ile başlıyorsa `us1.smtp.bird.com`) yeterli; kullanıcı `bird`, şifre bu anahtar olur. |
 | `ADMIN_EMAIL` | Onay beklemeden yönetici olacak e-posta |
 | `MYSQL_HOST` | Hostinger'da `127.0.0.1` |
 | `MYSQL_PORT` | *(İsteğe bağlı)* varsayılan `3306` |
