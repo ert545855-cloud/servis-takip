@@ -199,6 +199,7 @@ function auth(req, res, next) {
 }
 const isAdmin = (req, res, next) => (req.user.role !== 'admin' ? res.status(403).json({ error: 'Bu işlem için yönetici olmalısınız' }) : next());
 app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   const o = req.headers.origin;
   if (o) { try { if (new URL(o).host !== req.headers.host) return res.status(403).json({ error: 'Geçersiz kaynak' }); } catch { return res.status(403).json({ error: 'Geçersiz kaynak' }); } }
