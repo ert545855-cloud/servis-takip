@@ -81,6 +81,17 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS mail_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, recipients TEXT, subject TEXT, ok INTEGER NOT NULL, info TEXT);
 `);
 
+/* şema geçişleri */
+function addCol(t, c, def) { if (!db.prepare(`PRAGMA table_info(${t})`).all().some(r => r.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); }
+addCol('users', 'status', "TEXT NOT NULL DEFAULT 'active'");
+addCol('users', 'phone', 'TEXT');
+addCol('users', 'approved_by', 'TEXT');
+addCol('users', 'approved_at', 'INTEGER');
+addCol('users', 'note', 'TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, expires_at INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(lower(email)) WHERE email IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_products_code ON products(code);`);
+
 /* ---------------- yardımcılar ---------------- */
 const now = () => Date.now();
 const newId = (n = 16) => { const a = 'abcdefghijklmnopqrstuvwxyz0123456789'; return [...crypto.randomBytes(n)].map(b => a[b % 36]).join(''); };
@@ -96,7 +107,12 @@ const validId = s => typeof s === 'string' && /^[a-z0-9]{6,40}$/.test(s);
 const normCode = s => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 120);
 const num = (v, d = 0) => { const n = Number(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : d; };
 const round3 = n => Math.round(n * 1000) / 1000;
-const pub = u => u && ({ id: u.id, username: u.username, name: u.name, email: u.email || '', role: u.role, active: !!u.active });
+const trUpper = s => String(s || '').toLocaleUpperCase('tr-TR');
+/* madde kodu: tek harf (K, Ş, E, Z, R, B, M…) ve 5–9 rakam, örn. M0046369 */
+const isItemCode = s => /^[A-Za-zÇĞİÖŞÜçğıöşü]{1,3}\d{5,9}$/.test(String(s || ''));
+const pub = u => u && ({ id: u.id, username: u.username, name: u.name, email: u.email || '', phone: u.phone || '', role: u.role, active: !!u.active, status: u.status || (u.active ? 'active' : 'disabled'), note: u.note || '', created_at: u.created_at });
+/* yönetici e-postası: bu adresle kayıt olan hesap onay beklemeden yönetici olur */
+const ADMIN_EMAIL = String(process.env.ADMIN_EMAIL || 'basemirhan28@gmail.com').trim().toLowerCase();
 function trTime(ms) {
   if (!ms) return '';
   return new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
@@ -166,7 +182,7 @@ const baseUrl = () => BASE || '';
 const clients = new Set();
 function broadcast(evt) {
   const msg = `data: ${JSON.stringify(evt)}\n\n`;
-  for (const c of clients) { try { c.res.write(msg); } catch { clients.delete(c); } }
+  for (const c of clients) { if (evt.adminOnly && c.role !== 'admin') continue; try { c.res.write(msg); } catch { clients.delete(c); } }
 }
 setInterval(() => { const m = `data: {"type":"ping","at":${Date.now()}}\n\n`; for (const c of clients) { try { c.res.write(m); } catch { clients.delete(c); } } }, 15000).unref();
 
@@ -220,28 +236,76 @@ function setSession(req, res, userId) {
 
 app.get('/healthz', (req, res) => res.send('ok'));
 
-/* ---- ilk kurulum ve giriş ---- */
-const userCount = () => one('SELECT COUNT(*) n FROM users').n;
-app.get('/api/public', (req, res) => res.json({ appName: appName(), needsSetup: userCount() === 0 }));
-app.post('/api/setup', json('10kb'), wrap((req, res) => {
-  if (userCount() > 0) return res.status(409).json({ error: 'Kurulum zaten yapılmış' });
-  if (process.env.SETUP_KEY && req.body.setupKey !== process.env.SETUP_KEY) return res.status(403).json({ error: 'Kurulum anahtarı hatalı' });
-  const username = str(req.body.username, 40).toLowerCase(); const name = str(req.body.name, 80) || username; const email = str(req.body.email, 190).toLowerCase();
-  if (!/^[a-z0-9._-]{3,40}$/.test(username)) return res.status(400).json({ error: 'Kullanıcı adı 3–40 karakter olmalı (harf, rakam, . _ -)' });
+/* ---- hesap: kayıt, giriş, yönetici onayı, şifre sıfırlama ---- */
+// yönetici e-postasıyla açılmış hesap her açılışta yönetici ve etkin tutulur
+try { const a = one('SELECT * FROM users WHERE lower(email) = ?', ADMIN_EMAIL); if (a && (a.role !== 'admin' || a.status !== 'active')) run("UPDATE users SET role = 'admin', status = 'active', active = 1 WHERE id = ?", a.id); } catch (e) { console.warn(e.message); }
+function adminEmails() { return [...new Set([ADMIN_EMAIL, ...all("SELECT email FROM users WHERE role = 'admin' AND status = 'active' AND email IS NOT NULL").map(r => r.email.toLowerCase())].filter(validEmail))]; }
+function uniqueUsername(email) {
+  const base = (String(email).split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '') || 'kullanici').slice(0, 30).padEnd(3, '0');
+  let u = base; let i = 1; while (one('SELECT 1 x FROM users WHERE username = ?', u)) u = `${base}${++i}`;
+  return u;
+}
+const pendingCount = () => one("SELECT COUNT(*) n FROM users WHERE status = 'pending'").n;
+app.get('/api/public', (req, res) => res.json({ appName: appName(), mail: mailEnabled() }));
+app.post('/api/register', json('10kb'), wrap(async (req, res) => {
+  if (limited('reg:' + req.ip, 8, 60 * 60e3)) return res.status(429).json({ error: 'Çok fazla deneme. Bir süre sonra tekrar deneyin.' });
+  const name = str(req.body.name, 80); const email = str(req.body.email, 190).toLowerCase(); const phone = str(req.body.phone, 30); const note = str(req.body.note, 300);
+  if (name.length < 3) return res.status(400).json({ error: 'Adınızı ve soyadınızı yazın' });
+  if (!validEmail(email)) return res.status(400).json({ error: 'Geçerli bir e-posta adresi yazın' });
   if (String(req.body.password || '').length < 6) return res.status(400).json({ error: 'Şifre en az 6 karakter olmalı' });
-  if (email && !validEmail(email)) return res.status(400).json({ error: 'E-posta adresi geçersiz' });
-  const id = newId();
-  run('INSERT INTO users(id, username, name, email, role, pass, active, created_at) VALUES(?,?,?,?,?,?,1,?)', id, username, name, email || null, 'admin', hashPass(req.body.password), now());
-  if (email && !getSettings().notifyEmails) setSetting('notifyEmails', email);
-  setSession(req, res, id);
-  res.json({ ok: true });
+  const ex = one('SELECT * FROM users WHERE lower(email) = ?', email);
+  if (ex) return res.status(409).json({ error: ex.status === 'pending' ? 'Bu e-postayla bir başvuru zaten var; yönetici onayı bekleniyor.' : 'Bu e-postayla kayıtlı bir hesap var. Giriş yapın ya da şifrenizi sıfırlayın.' });
+  const isAdminMail = email === ADMIN_EMAIL;
+  const id = newId(); const status = isAdminMail ? 'active' : 'pending';
+  run('INSERT INTO users(id, username, name, email, phone, note, role, pass, active, status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    id, uniqueUsername(email), name, email, phone || null, note || null, isAdminMail ? 'admin' : 'user', hashPass(req.body.password), isAdminMail ? 1 : 0, status, now());
+  const u = one('SELECT * FROM users WHERE id = ?', id);
+  broadcast({ type: 'user', user: pub(u), adminOnly: !isAdminMail });
+  if (isAdminMail) {
+    if (!getSettings().notifyEmails) setSetting('notifyEmails', email);
+    setSession(req, res, id); return res.json({ ok: true, active: true });
+  }
+  res.json({ ok: true, pending: true });
+  // yöneticilere haber ver, başvuru sahibine bilgi geç
+  sendMail({ to: adminEmails(), subject: `Yeni hesap başvurusu: ${name}`, text: `${name} (${email}) hesap açmak istiyor. Onaylamak için uygulamada Ayarlar → Kullanıcılar bölümüne gidin.`,
+    html: mailLayout('Yeni hesap başvurusu', `<p><b>${esc(name)}</b> ${esc(appName())} için hesap açmak istiyor.</p>${kv([['Ad soyad', name], ['E-posta', email], ['Telefon', phone], ['Not', note], ['Tarih', trTime(now())]])}<p>Onaylarsanız hesap açılır ve kişiye e-posta gider.</p>`, baseUrl() ? { url: `${baseUrl()}/#/ayarlar`, label: 'Başvuruyu incele' } : null) });
+  sendMail({ to: email, subject: `${appName()} · başvurunuz alındı`, text: 'Hesap başvurunuz alındı. Yönetici onayladığında e-posta ile bilgilendirileceksiniz.',
+    html: mailLayout('Başvurunuz alındı', `<p>Merhaba ${esc(name)},</p><p>Hesap başvurunuz yöneticiye iletildi. Onaylandığında bu adrese e-posta gelecek ve e-postanız ile şifrenizle giriş yapabileceksiniz.</p>`) });
 }));
 app.post('/api/login', json('10kb'), wrap((req, res) => {
   if (limited('login:' + req.ip, 12, 10 * 60e3)) return res.status(429).json({ error: 'Çok fazla deneme. Birkaç dakika sonra tekrar deneyin.' });
-  const u = one('SELECT * FROM users WHERE username = ? OR (email IS NOT NULL AND lower(email) = ?)', str(req.body.username, 190), str(req.body.username, 190).toLowerCase());
-  if (!u || !checkPass(req.body.password, u.pass)) return res.status(401).json({ error: 'Kullanıcı adı veya şifre hatalı' });
-  if (!u.active) return res.status(403).json({ error: 'Hesabınız devre dışı. Yöneticinize başvurun.' });
+  const id = str(req.body.username || req.body.email, 190);
+  const u = one('SELECT * FROM users WHERE username = ? OR (email IS NOT NULL AND lower(email) = ?)', id.toLowerCase(), id.toLowerCase());
+  if (!u || !checkPass(req.body.password, u.pass)) return res.status(401).json({ error: 'E-posta veya şifre hatalı' });
+  if (u.status === 'pending') return res.status(403).json({ error: 'Hesabınız yönetici onayı bekliyor. Onaylanınca e-posta ile bilgilendirileceksiniz.', pending: true });
+  if (u.status === 'rejected') return res.status(403).json({ error: 'Hesap başvurunuz onaylanmadı. Yöneticinize başvurun.' });
+  if (!u.active || u.status !== 'active') return res.status(403).json({ error: 'Hesabınız devre dışı. Yöneticinize başvurun.' });
   setSession(req, res, u.id);
+  res.json({ ok: true });
+}));
+app.post('/api/forgot', json('10kb'), wrap(async (req, res) => {
+  if (limited('forgot:' + req.ip, 6, 60 * 60e3)) return res.status(429).json({ error: 'Çok fazla deneme. Bir süre sonra tekrar deneyin.' });
+  if (!mailEnabled()) return res.status(400).json({ error: 'E-posta gönderimi henüz ayarlanmadı. Şifrenizi yöneticiniz sıfırlayabilir.' });
+  const email = str(req.body.email, 190).toLowerCase();
+  const u = validEmail(email) && one("SELECT * FROM users WHERE lower(email) = ? AND status = 'active'", email);
+  if (u) {
+    const token = crypto.randomBytes(24).toString('hex');
+    run("DELETE FROM tokens WHERE user_id = ? AND kind = 'reset'", u.id);
+    run('INSERT INTO tokens(token, user_id, kind, expires_at) VALUES(?,?,?,?)', token, u.id, 'reset', now() + 60 * 60e3);
+    const url = `${baseUrl() || `https://${req.headers.host}`}/#/sifre/${token}`;
+    await sendMail({ to: u.email, subject: `${appName()} · şifre sıfırlama`, text: `Şifrenizi sıfırlamak için: ${url} (1 saat geçerli)`,
+      html: mailLayout('Şifre sıfırlama', `<p>Merhaba ${esc(u.name)},</p><p>Şifrenizi sıfırlamak için aşağıdaki düğmeye basın. Bağlantı 1 saat geçerlidir. Bu isteği siz yapmadıysanız e-postayı yok sayın.</p>`, { url, label: 'Yeni şifre belirle' }) });
+  }
+  res.json({ ok: true }); // adres kayıtlı olsun olmasın aynı yanıt
+}));
+app.post('/api/reset', json('10kb'), wrap((req, res) => {
+  const t = one("SELECT * FROM tokens WHERE token = ? AND kind = 'reset' AND expires_at > ?", str(req.body.token, 100), now());
+  if (!t) return res.status(400).json({ error: 'Bağlantının süresi dolmuş ya da geçersiz. Yeniden şifre sıfırlama isteyin.' });
+  if (String(req.body.password || '').length < 6) return res.status(400).json({ error: 'Şifre en az 6 karakter olmalı' });
+  run('UPDATE users SET pass = ? WHERE id = ?', hashPass(req.body.password), t.user_id);
+  run("DELETE FROM tokens WHERE user_id = ? AND kind = 'reset'", t.user_id); run('DELETE FROM sessions WHERE user_id = ?', t.user_id); SESS.clear();
+  const u = one('SELECT * FROM users WHERE id = ?', t.user_id);
+  if (u && u.status === 'active') setSession(req, res, u.id);
   res.json({ ok: true });
 }));
 app.post('/api/logout', (req, res) => {
@@ -282,9 +346,9 @@ app.get('/api/bootstrap', wrap(auth), wrap((req, res) => {
   const s = getSettings();
   res.json({
     me: pub(req.user), appName: s.appName,
-    users: all('SELECT * FROM users ORDER BY name COLLATE NOCASE').map(pub),
+    users: (req.user.role === 'admin' ? all('SELECT * FROM users ORDER BY name COLLATE NOCASE') : all("SELECT * FROM users WHERE status = 'active' ORDER BY name COLLATE NOCASE")).map(u => (req.user.role === 'admin' || u.id === req.user.id ? pub(u) : { ...pub(u), email: '', phone: '' })),
     locations: locationRows(),
-    productCount: one('SELECT COUNT(*) n FROM products').n,
+    productCount: one('SELECT COUNT(*) n FROM products').n, pending: req.user.role === 'admin' ? pendingCount() : 0,
     mail: { enabled: mailEnabled(), mode: mailMode() },
   });
 }));
@@ -305,7 +369,7 @@ app.get('/api/events', wrap(auth), (req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.write('retry: 3000\n\n');
   res.write(`data: ${JSON.stringify({ type: 'hello', at: now() })}\n\n`);
-  const c = { res, user: req.user.id }; clients.add(c);
+  const c = { res, user: req.user.id, role: req.user.role }; clients.add(c);
   req.on('close', () => clients.delete(c));
 });
 
@@ -319,7 +383,8 @@ app.post('/api/users', json('10kb'), wrap(auth), isAdmin, wrap((req, res) => {
   if (String(req.body.password || '').length < 6) return res.status(400).json({ error: 'Şifre en az 6 karakter olmalı' });
   if (one('SELECT 1 x FROM users WHERE username = ?', username)) return res.status(409).json({ error: 'Bu kullanıcı adı kullanılıyor' });
   const id = newId();
-  run('INSERT INTO users(id, username, name, email, role, pass, active, created_at) VALUES(?,?,?,?,?,?,1,?)', id, username, name, email || null, role, hashPass(req.body.password), now());
+  if (email && one('SELECT 1 x FROM users WHERE lower(email) = ?', email)) return res.status(409).json({ error: 'Bu e-posta başka bir hesapta kayıtlı' });
+  run("INSERT INTO users(id, username, name, email, role, pass, active, status, created_at) VALUES(?,?,?,?,?,?,1,'active',?)", id, username, name, email || null, role, hashPass(req.body.password), now());
   const u = pub(one('SELECT * FROM users WHERE id = ?', id)); broadcast({ type: 'user', user: u });
   if (email && mailEnabled() && req.body.sendMail) {
     sendMail({ to: email, subject: `${appName()} hesabınız açıldı`, text: `Kullanıcı adınız: ${username}`,
@@ -333,13 +398,34 @@ app.patch('/api/users/:id', json('10kb'), wrap(auth), isAdmin, wrap((req, res) =
   if (b.name !== undefined) { upd.name = str(b.name, 80); if (!upd.name) return res.status(400).json({ error: 'Ad boş olamaz' }); }
   if (b.email !== undefined) { const e = str(b.email, 190).toLowerCase(); if (e && !validEmail(e)) return res.status(400).json({ error: 'E-posta adresi geçersiz' }); upd.email = e || null; }
   if (b.role !== undefined) upd.role = b.role === 'admin' ? 'admin' : 'user';
-  if (b.active !== undefined) upd.active = b.active ? 1 : 0;
+  if (b.active !== undefined) { upd.active = b.active ? 1 : 0; upd.status = b.active ? 'active' : 'disabled'; }
   if (b.password) { if (String(b.password).length < 6) return res.status(400).json({ error: 'Şifre en az 6 karakter olmalı' }); upd.pass = hashPass(b.password); }
-  if (u.id === req.user.id && (upd.role === 'user' || upd.active === 0)) return res.status(400).json({ error: 'Kendi yönetici yetkinizi kaldıramazsınız' });
+  if ((u.id === req.user.id || (u.email || '').toLowerCase() === ADMIN_EMAIL) && (upd.role === 'user' || upd.active === 0)) return res.status(400).json({ error: 'Bu hesabın yönetici yetkisi kaldırılamaz' });
   const keys = Object.keys(upd); if (keys.length) run(`UPDATE users SET ${keys.map(k => k + ' = ?').join(', ')} WHERE id = ?`, ...keys.map(k => upd[k]), u.id);
   if (upd.active === 0 || upd.pass) run('DELETE FROM sessions WHERE user_id = ?', u.id);
   SESS.clear();
   const nu = pub(one('SELECT * FROM users WHERE id = ?', u.id)); broadcast({ type: 'user', user: nu }); res.json({ user: nu });
+}));
+
+app.post('/api/users/:id/approve', json('10kb'), wrap(auth), isAdmin, wrap((req, res) => {
+  const u = one('SELECT * FROM users WHERE id = ?', req.params.id); if (!u) return res.status(404).json({ error: 'Kullanıcı bulunamadı' });
+  const role = req.body.role === 'admin' ? 'admin' : 'user';
+  run("UPDATE users SET status = 'active', active = 1, role = ?, approved_by = ?, approved_at = ? WHERE id = ?", role, req.user.id, now(), u.id); SESS.clear();
+  const nu = one('SELECT * FROM users WHERE id = ?', u.id); broadcast({ type: 'user', user: pub(nu) }); res.json({ user: pub(nu) });
+  if (nu.email) sendMail({ to: nu.email, subject: `${appName()} · hesabınız onaylandı`, text: 'Hesabınız onaylandı. E-postanız ve şifrenizle giriş yapabilirsiniz.',
+    html: mailLayout('Hesabınız onaylandı 🎉', `<p>Merhaba ${esc(nu.name)},</p><p>Hesabınız <b>${esc(req.user.name)}</b> tarafından onaylandı. E-posta adresiniz ve kayıt olurken belirlediğiniz şifreyle giriş yapabilirsiniz.</p>${kv([['E-posta', nu.email], ['Yetki', role === 'admin' ? 'Yönetici' : 'Kullanıcı']])}`, baseUrl() ? { url: baseUrl(), label: 'Giriş yap' } : null) });
+}));
+app.post('/api/users/:id/reject', wrap(auth), isAdmin, wrap((req, res) => {
+  const u = one('SELECT * FROM users WHERE id = ?', req.params.id); if (!u) return res.status(404).json({ error: 'Kullanıcı bulunamadı' });
+  if (u.id === req.user.id || (u.email || '').toLowerCase() === ADMIN_EMAIL) return res.status(400).json({ error: 'Bu hesap reddedilemez' });
+  run("UPDATE users SET status = 'rejected', active = 0 WHERE id = ?", u.id); run('DELETE FROM sessions WHERE user_id = ?', u.id); SESS.clear();
+  const nu = one('SELECT * FROM users WHERE id = ?', u.id); broadcast({ type: 'user', user: pub(nu), adminOnly: true }); res.json({ user: pub(nu) });
+}));
+app.delete('/api/users/:id', wrap(auth), isAdmin, wrap((req, res) => {
+  const u = one('SELECT * FROM users WHERE id = ?', req.params.id); if (!u) return res.status(404).json({ error: 'Kullanıcı bulunamadı' });
+  if (u.status === 'active') return res.status(400).json({ error: 'Etkin hesap silinemez; önce devre dışı bırakın.' });
+  if (u.id === req.user.id) return res.status(400).json({ error: 'Kendi hesabınızı silemezsiniz' });
+  run('DELETE FROM users WHERE id = ?', u.id); broadcast({ type: 'user-removed', id: u.id, adminOnly: true }); res.json({ ok: true });
 }));
 
 /* ---- lokasyonlar ---- */
@@ -381,18 +467,20 @@ app.get('/api/products', wrap(auth), wrap((req, res) => {
   const total = q ? one('SELECT COUNT(*) n FROM products WHERE barcode LIKE ? OR name LIKE ? OR code LIKE ?', like, like, like).n : one('SELECT COUNT(*) n FROM products').n;
   res.json({ products: rows.map(prodOut), total });
 }));
-app.get('/api/products/barcode/:code', wrap(auth), (req, res) => res.json({ product: prodOut(one('SELECT * FROM products WHERE barcode = ?', normCode(req.params.code))) }));
+app.get('/api/products/barcode/:code', wrap(auth), (req, res) => { const c = normCode(req.params.code); res.json({ product: prodOut(one('SELECT * FROM products WHERE barcode = ?', c) || (isItemCode(c) ? one('SELECT * FROM products WHERE upper(code) = ? ORDER BY updated_at DESC', trUpper(c)) : null)) }); });
+/* sayım ekranı için katalog özeti: [barkod, madde kodu, ad] */
+app.get('/api/products/all', wrap(auth), (req, res) => res.json({ rows: all('SELECT barcode, code, name FROM products').map(p => [p.barcode, p.code || '', p.name || '']), at: now() }));
 function upsertProduct({ barcode, name, code, unit, category }, overwrite = true) {
   barcode = normCode(barcode); if (!barcode) return null;
   const ex = one('SELECT * FROM products WHERE barcode = ?', barcode); const t = now();
   if (ex) {
-    const n = { name: str(name, 200), code: str(code, 60), unit: str(unit, 20), category: str(category, 80) };
+    const n = { name: str(name, 200), code: trUpper(str(code, 60)), unit: str(unit, 20), category: str(category, 80) };
     const pick = (k) => (n[k] && (overwrite || !ex[k]) ? n[k] : ex[k]);
     run('UPDATE products SET name = ?, code = ?, unit = ?, category = ?, updated_at = ? WHERE id = ?', pick('name') || '', pick('code') || null, pick('unit') || 'Adet', pick('category') || null, t, ex.id);
     return one('SELECT * FROM products WHERE id = ?', ex.id);
   }
   const id = newId();
-  run('INSERT INTO products(id, barcode, code, name, unit, category, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)', id, barcode, str(code, 60) || null, str(name, 200), str(unit, 20) || 'Adet', str(category, 80) || null, t, t);
+  run('INSERT INTO products(id, barcode, code, name, unit, category, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)', id, barcode, trUpper(str(code, 60)) || null, str(name, 200), str(unit, 20) || 'Adet', str(category, 80) || null, t, t);
   return one('SELECT * FROM products WHERE id = ?', id);
 }
 app.post('/api/products', json('20kb'), wrap(auth), wrap((req, res) => {
@@ -468,14 +556,15 @@ function openCountOr(res, id) {
   return c;
 }
 /* okutma: aynı barkod varsa miktar üstüne eklenir */
-function applyScan(c, user, { barcode, qty, cid, name }) {
+function applyScan(c, user, { barcode, qty, cid, name, code }) {
   barcode = normCode(barcode); if (!barcode) throw Object.assign(new Error('Barkod boş'), { status: 400 });
+  if (isItemCode(barcode) && !one('SELECT 1 x FROM products WHERE barcode = ?', barcode)) { const byCode = one('SELECT barcode FROM products WHERE upper(code) = ? ORDER BY updated_at DESC', trUpper(barcode)); if (byCode) barcode = byCode.barcode; }
   const d = round3(num(qty, 1)); if (!d || Math.abs(d) > 1e6) throw Object.assign(new Error('Miktar geçersiz'), { status: 400 });
   cid = cid ? str(cid, 60) : null;
   return tx(() => {
     if (cid) { const dup = one('SELECT 1 x FROM count_log WHERE count_id = ? AND cid = ?', c.id, cid); if (dup) return { dup: true, item: itemOut(one('SELECT * FROM count_items WHERE count_id = ? AND barcode = ?', c.id, barcode) || { qty: 0 }) }; }
     let p = one('SELECT * FROM products WHERE barcode = ?', barcode);
-    if (name && (!p || !p.name)) p = upsertProduct({ barcode, name }, false);
+    if ((name || code) && (!p || !p.name || !p.code)) p = upsertProduct({ barcode, name, code: code ? trUpper(code) : '' }, false);
     const t = now();
     run(`INSERT INTO count_items(id, count_id, barcode, name, code, unit, qty, scans, first_at, updated_at, last_by) VALUES(?,?,?,?,?,?,?,1,?,?,?)
          ON CONFLICT(count_id, barcode) DO UPDATE SET qty = qty + excluded.qty, scans = scans + 1, updated_at = excluded.updated_at, last_by = excluded.last_by,
@@ -831,7 +920,7 @@ setInterval(() => {
 /* ---------------- statik dosyalar ---------------- */
 app.use('/api', (req, res) => res.status(404).json({ error: 'Bulunamadı' }));
 const PUB = path.join(__dirname, 'public');
-app.use(express.static(PUB, { index: false, setHeaders(res, p) { if (/index\.html$|\.webmanifest$/.test(p)) res.setHeader('Cache-Control', 'no-cache'); else if (p.includes(`${path.sep}vendor${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=604800'); } }));
+app.use(express.static(PUB, { index: false, setHeaders(res, p) { if (/index\.html$|\.webmanifest$|sw\.js$/.test(p)) res.setHeader('Cache-Control', 'no-cache'); else if (p.includes(`${path.sep}vendor${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=604800'); } }));
 app.get('*', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(PUB, 'index.html')); });
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   if (err && err.type === 'entity.too.large') return res.status(413).json({ error: 'Dosya çok büyük' });

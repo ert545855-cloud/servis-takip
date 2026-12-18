@@ -13,7 +13,8 @@
 
 - Node.js 22.13+ (önerilen 24) + Express. Veritabanı SQLite (`node:sqlite`, ek kurulum yok).
 - Veritabanı dosyası `DATA_DIR` klasöründe tutulur (varsayılan: `~/sayim-data/sayim.db`); uygulama yeniden yayınlansa da silinmez.
-- İlk açılışta "İlk kurulum" ekranında yönetici hesabı oluşturulur.
+- **Hesaplar:** Herkes "Hesap aç" ile e-postası ve şifresiyle başvurur; başvuru yöneticiye düşer (uygulamada ve e-postayla). Yönetici onaylayınca hesap açılır. `ADMIN_EMAIL` adresiyle (varsayılan basemirhan28@gmail.com) açılan hesap onay beklemeden yönetici olur.
+- **Madde kodu:** Katalogda olmayan barkod okutulunca fiyat etiketindeki madde kodu (K, Ş, E, Z, R, B, M + rakam, ör. M0046369) ve ürün adı kamerayla okunur (Ümraniye Şampiyonları'ndaki etiket okuyucu), kontrol edilip kaydedilir. Madde koduyla da okutma yapılabilir.
 
 ## Ortam değişkenleri
 
@@ -24,7 +25,7 @@
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | E-posta için SMTP (Hostinger e-posta: `smtp.hostinger.com`, port `465`) |
 | `MAIL_FROM` | Gönderen adres (SMTP'de genelde `SMTP_USER` ile aynı) |
 | `BIRD_API_KEY` | SMTP yerine Bird ile göndermek için |
-| `SETUP_KEY` | *(İsteğe bağlı)* İlk kurulum ekranını bu anahtarla korur |
+| `ADMIN_EMAIL` | Onay beklemeden yönetici olacak e-posta |
 
 ## Yerelde çalıştırma
 
