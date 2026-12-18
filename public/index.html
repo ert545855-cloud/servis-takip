@@ -12,6 +12,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Sayım">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="application-name" content="Sayım">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
@@ -225,6 +227,8 @@ table.t tr:last-child td{border-bottom:0}
 .auth-tabs{display:flex;width:100%;margin-bottom:14px}.auth-tabs button{flex:1;padding:9px}
 .ok-box{text-align:center;padding:10px 0;color:var(--ok)}.ok-box h2{font-size:19px;color:var(--fg);margin:8px 0 6px}
 .code-chip{font-family:var(--f-mono);font-size:12px;font-weight:600;background:var(--accent-soft);color:var(--accent);border-radius:6px;padding:1px 6px;vertical-align:1px}
+.ig{border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:var(--surface)}.ig summary{padding:11px 12px;font-weight:700;cursor:pointer}.ig>div{padding:0 12px 12px}.ig ol{margin:0;padding-left:20px}.ig li{margin:4px 0}
+.note{background:var(--surface-2);border-radius:10px;padding:10px 12px;font-size:13.5px;margin-top:8px}.note.warn{background:var(--warn-soft)}.note.ok{background:var(--ok-soft);color:var(--ok);font-weight:700;margin:0 0 10px}.note ol{margin:0;padding-left:20px}
 .up{text-transform:uppercase}.up::placeholder{text-transform:none}
 .big-in{font-size:24px!important;font-weight:800}
 .optrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
@@ -369,14 +373,16 @@ let AC=null;
 function beep(ok=true){try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),g=AC.createGain();o.type='square';o.frequency.value=ok?1760:330;g.gain.value=.06;o.connect(g);g.connect(AC.destination);o.start();o.stop(AC.currentTime+(ok?.08:.25))}catch(_){}try{navigator.vibrate&&navigator.vibrate(ok?40:[80,60,80])}catch(_){}}
 
 /* ---------------- barkod okuyucu (kamera) ---------------- */
-const BD_FMT=['ean_13','ean_8','upc_a','upc_e','code_128','code_39','code_93','itf','codabar','qr_code','data_matrix'];
-const ZW_OPT={tryHarder:true,tryRotate:true,tryInvert:false,tryDownscale:true,maxNumberOfSymbols:1,formats:['EAN-13','EAN-8','UPC-A','UPC-E','Code128','Code39','Code93','ITF','Codabar','QRCode','DataMatrix']};
+const BD_FMT=['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf','qr_code','data_matrix'];
+const ZW_FMT=['EAN-13','EAN-8','UPC-A','UPC-E','Code128','Code39','ITF','QRCode','DataMatrix'];
+const ZW_OPT={tryHarder:true,tryRotate:true,tryInvert:false,tryDownscale:true,maxNumberOfSymbols:1,formats:ZW_FMT};
+const ZW_FAST={tryHarder:true,tryRotate:false,tryInvert:false,tryDownscale:true,maxNumberOfSymbols:1,formats:ZW_FMT};
 let zwP=null;
 function loadZW(){if(zwP)return zwP;zwP=new Promise((res,rej)=>{if(!window.WebAssembly){rej(new Error('wasm'));return}
   const go=()=>{try{Promise.resolve(window.ZXingWASM.prepareZXingModule({overrides:{locateFile:(p,pre)=>p.endsWith('.wasm')?'/vendor/zxw/zxing_reader.wasm':pre+p},fireImmediately:true})).then(()=>res(window.ZXingWASM),rej)}catch(e){rej(e)}};
   if(window.ZXingWASM){go();return}const s=document.createElement('script');s.src='/vendor/zxw/zxing-reader.js';s.onload=go;s.onerror=()=>rej(new Error('zw'));document.head.appendChild(s)});
   zwP.catch(()=>{zwP=null});return zwP}
-async function camStream(facing){const base={width:{ideal:1920},height:{ideal:1080}};const gum=v=>navigator.mediaDevices.getUserMedia({video:{...base,...v},audio:false});
+async function camStream(facing){const base={width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}};const gum=v=>navigator.mediaDevices.getUserMedia({video:{...base,...v},audio:false});
   const saved=LS.get('sayim-cam','');if(saved&&!facing){try{return await gum({deviceId:{exact:saved}})}catch(_){LS.set('sayim-cam','')}}
   let st=await gum({facingMode:{ideal:facing||'environment'}});
   if(!facing&&/Android/i.test(navigator.userAgent)){try{const cur=(st.getVideoTracks()[0].getSettings()||{}).deviceId;
@@ -389,22 +395,32 @@ async function camStream(facing){const base={width:{ideal:1920},height:{ideal:10
 function createScanner(video,onCode,{gap=900,onState}={}){
   const sc={on:false,stream:null,track:null,det:null,zw:null,timer:0,n:0,last:'',lastSeen:0,paused:false,torch:false,video};
   const cv=document.createElement('canvas');const g=cv.getContext('2d',{willReadFrequently:true});
-  async function detect(){const W=video.videoWidth,H=video.videoHeight;if(!W)return null;const n=++sc.n;
-    // orta bölge (çerçeve) + ara sıra tüm kare
-    const full=n%3===0;const sx=full?0:W*.08,sy=full?0:H*.22,sw=full?W:W*.84,sh=full?H:H*.56;
-    const k=Math.min(1,(full?1280:1400)/Math.max(sw,sh));const w=Math.round(sw*k),h=Math.round(sh*k);
+  /* her karede farklı bir bölge denenir: orta bant (hızlı), tüm kare (eğik barkod), orta bölge büyütülmüş (uzaktaki küçük barkod) */
+  const PLAN=[['band',0],['zoom',0],['full',1],['band',0],['zoom2',0],['zoom',0]];
+  async function detect(){const W=video.videoWidth,H=video.videoHeight;if(!W)return null;const n=sc.n++;
+    if(sc.det){try{const r=await sc.det.detect(video);if(r&&r.length&&r[0].rawValue)return r[0].rawValue}catch(_){sc.det=null}if(!sc.zw)return null}
+    if(!sc.zw)return null;
+    const [kind,rot]=PLAN[n%PLAN.length];let sx,sy,sw,sh,max;
+    if(kind==='full'){sx=0;sy=0;sw=W;sh=H;max=1280}
+    else if(kind==='band'){sx=W*.05;sy=H*.25;sw=W*.9;sh=H*.5;max=1100}
+    else if(kind==='zoom'){sx=W*.2;sy=H*.3;sw=W*.6;sh=H*.4;max=1400}
+    else{sx=W*.3;sy=H*.36;sw=W*.4;sh=H*.28;max=1400}
+    const k=Math.min(kind.startsWith('zoom')?2.5:1,max/Math.max(sw,sh));const w=Math.round(sw*k),h=Math.round(sh*k);
     if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}g.drawImage(video,sx,sy,sw,sh,0,0,w,h);
-    if(sc.det&&(!sc.zw||n%2===0)){try{const r=await sc.det.detect(cv);if(r&&r.length&&r[0].rawValue)return r[0].rawValue}catch(_){sc.det=null}}
-    if(sc.zw){try{const r=await sc.zw.readBarcodes(g.getImageData(0,0,w,h),ZW_OPT);const x=(r||[]).find(x=>x.isValid&&x.text);if(x)return x.text}catch(_){}}
+    try{const r=await sc.zw.readBarcodes(g.getImageData(0,0,w,h),rot?ZW_OPT:ZW_FAST);const x=(r||[]).find(x=>x.isValid&&x.text);if(x)return x.text}catch(_){}
     return null}
+  const next=()=>{if(!sc.on)return;if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(()=>tick());else sc.timer=setTimeout(tick,16)};
   async function tick(){if(!sc.on)return;let code=null;
-    if(!sc.paused&&video.readyState>=2&&(sc.det||sc.zw)){code=await detect()}
+    if(!sc.paused&&video.readyState>=2&&(sc.det||sc.zw)){code=await detect()}else if(!sc.zw&&!sc.det){await sleep(50)}
     if(!sc.on)return;
     const t=Date.now();
     if(code){code=String(code).trim();
       if(code===sc.last&&t-sc.lastSeen<gap){sc.lastSeen=t}
       else{sc.last=code;sc.lastSeen=t;try{onCode(code)}catch(e){console.error(e)}}}
-    sc.timer=setTimeout(tick,sc.zw?60:120)}
+    if(sc.paused||video.readyState<2){sc.timer=setTimeout(tick,100);return}
+    next()}
+  /* dokununca odakla (destekleyen telefonlarda) */
+  video.addEventListener('pointerdown',async()=>{if(!sc.track)return;const c=sc.caps||{};try{if(Array.isArray(c.focusMode)&&c.focusMode.includes('single-shot')){await sc.track.applyConstraints({advanced:[{focusMode:'single-shot'}]});setTimeout(()=>sc.track&&sc.track.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{}),900)}}catch(_){}});
   sc.start=async()=>{if(sc.on)return;sc.paused=sc.paused||false;
     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||!window.isSecureContext)throw new Error('nocam');
     sc.on=true;onState&&onState('starting');
@@ -453,7 +469,8 @@ async function showAuth(mode,token){
     :'<p class="muted">E-posta gönderimi henüz ayarlanmadı. Şifrenizi yöneticiniz Ayarlar → Kullanıcılar bölümünden yenileyebilir.</p>'}<button class="btn ghost" data-m="login" style="margin-top:8px">← Girişe dön</button>`;
   else if(mode==='reset')body=`<h2 style="font-size:18px;margin-bottom:6px">Yeni şifre belirleyin</h2><form class="form" id="au-f"><label class="f">Yeni şifre<input class="in" name="password" type="password" required minlength="6" autocomplete="new-password" autofocus></label><div class="err" id="auth-err"></div><button class="btn pri lg">Şifreyi kaydet</button></form>`;
   else if(mode==='sent')body=`<div class="ok-box">${ic('check',28)}<h2>${token==='forgot'?'E-postanızı kontrol edin':'Başvurunuz alındı'}</h2><p class="muted">${token==='forgot'?'Adres kayıtlıysa şifre sıfırlama bağlantısı gönderildi. Bağlantı 1 saat geçerlidir.':'Yönetici hesabınızı onayladığında'+(PUB.mail?' e-posta ile bilgilendirileceksiniz.':' giriş yapabileceksiniz.')+' Ardından e-postanız ve şifrenizle giriş yapın.'}</p></div><button class="btn pri lg" data-m="login" style="width:100%;margin-top:14px">Giriş ekranına dön</button>`;
-  $('auth').innerHTML=`<div class="card auth-card">${LOGO}<h1>${esc(PUB.appName)}</h1><p class="muted" style="margin:0 0 16px">Barkodlu sayım, lokasyon, arıza ve talep takibi</p>${tabs}${body}</div>`;
+  $('auth').innerHTML=`<div class="card auth-card">${LOGO}<h1>${esc(PUB.appName)}</h1><p class="muted" style="margin:0 0 16px">Barkodlu sayım, lokasyon, arıza ve talep takibi</p>${tabs}${body}${standalone()?'':`<button type="button" class="btn ghost" id="au-inst" style="width:100%;margin-top:10px">${ic('down',18)} Telefona uygulama olarak yükle</button>`}</div>`;
+  if($('au-inst'))$('au-inst').onclick=()=>INSTALL?doInstall():installGuide();
   $('auth').querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{if(location.hash.startsWith('#/sifre/'))history.replaceState(null,'','#/');showAuth(b.dataset.m)});
   const f=$('au-f');if(!f)return;
   f.onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(f));const btn=f.querySelector('.btn.pri');btn.disabled=true;$('auth-err').textContent='';
@@ -470,7 +487,7 @@ $('logout-btn').onclick=async()=>{try{await api('POST','/api/logout')}catch(_){}
 async function start(){
   const rm=location.hash.match(/^#\/sifre\/([a-f0-9]{20,100})/);if(rm){showAuth('reset',rm[1]);return}
   try{const b=await api('GET','/api/bootstrap');Object.assign(S,{me:b.me,users:b.users,locations:b.locations,appName:b.appName,mail:b.mail,productCount:b.productCount})}catch(e){if(e.status!==401){$('boot').textContent='Sunucuya ulaşılamadı. Sayfayı yenileyin.'}return}
-  calcPending();
+  calcPending();setTimeout(()=>{loadZW().catch(()=>{})},400); // okuyucu motoru önceden hazır olsun
   $('auth').hidden=true;$('boot').hidden=true;$('app').hidden=false;
   document.title=S.appName;$('brand-name').textContent=S.appName;$('me-name').textContent=S.me.name;$('me-role').textContent=S.me.role==='admin'?'Yönetici':'Kullanıcı';
   openEvents();refreshTicketBadge();route();
@@ -760,7 +777,7 @@ const FS={on:false,el:null,sc:null,mode:'scan',bar:'',wake:null,
     this.sc=createScanner(el.querySelector('video'),code=>CD.onCode(code,'cam'),{onState:s=>{if(s==='on'){this.msg(this.mode==='scan'?'Barkodu çerçeveye getirin':'');$('fs-torch').hidden=!this.sc.hasTorch();$('fs-zoom').hidden=!this.sc.hasZoom()}}});
     this.sc.start().catch(e=>this.msg(e&&e.name==='NotAllowedError'?'Kamera izni verilmedi. Tarayıcı ayarlarından bu siteye kamera izni verin.':'Kamera açılamadı. Barkodu aşağıya yazabilirsiniz.',true));
     this.lock();loadZW().catch(()=>{});
-    if(OPT.askNew)setTimeout(()=>{if(this.on)ocrWorker().catch(()=>{})},1500); // etiket okuma motorunu önceden hazırla
+    if(OPT.askNew)setTimeout(()=>{if(this.on)ocrWorker().catch(()=>{})},4000); // etiket okuma motoru, barkod okumayı yavaşlatmadan hazırlanır
   },
   close(fromPop){if(!this.on)return;this.on=false;this.mode='scan';this.bar='';if(this.sc)this.sc.stop();this.sc=null;if(this.el)this.el.remove();this.el=null;document.body.classList.remove('fs-open');this.unlock();
     if(!fromPop&&history.state&&history.state.fs){try{history.back()}catch(_){}}
@@ -1110,15 +1127,38 @@ function viewMore(v){v.innerHTML=head('Daha fazla')+installCard(true)+(S.pending
 /* ---------------- telefona uygulama olarak yükleme ---------------- */
 let INSTALL=null;const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();INSTALL=e;if(S.route&&['dash','more'].includes(S.route.view))renderView(true)});
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();INSTALL=e;if(S.me&&S.route&&['dash','more'].includes(S.route.view))renderView(true)});
 window.addEventListener('appinstalled',()=>{INSTALL=null;toast('Uygulama yüklendi')});
-function installCard(always){if(standalone()||LS.get('sayim-noinstall',false)&&!always)return '';
-  if(INSTALL)return `<div class="card pad banner inst">${ic('down',22)}<div style="flex:1"><b>Telefona uygulama olarak yükle</b><div class="small muted">Ana ekrandan tek dokunuşla açılır, tam ekran çalışır.</div></div><button class="btn pri sm" data-inst>Yükle</button>${always?'':`<button class="btn ghost sm" data-noinst aria-label="Gizle">${ic('x',16)}</button>`}</div>`;
-  if(isIOS)return `<div class="card pad banner inst">${ic('down',22)}<div style="flex:1"><b>iPhone’a uygulama olarak ekle</b><div class="small muted">Safari’de alttaki <b>Paylaş</b> düğmesine, sonra <b>Ana Ekrana Ekle</b>’ye dokunun.</div></div>${always?'':`<button class="btn ghost sm" data-noinst aria-label="Gizle">${ic('x',16)}</button>`}</div>`;
-  return ''}
-function bindInstall(v){const b=v.querySelector('[data-inst]');if(b)b.onclick=async()=>{if(!INSTALL)return;INSTALL.prompt();try{await INSTALL.userChoice}catch(_){}INSTALL=null;renderView(true)};
+const UA=navigator.userAgent;
+const ENV={android:/Android/i.test(UA),ios:isIOS,samsung:/SamsungBrowser/i.test(UA),iosChrome:/CriOS/i.test(UA),iosFirefox:/FxiOS/i.test(UA),
+  inApp:/FBAN|FBAV|Instagram|WhatsApp|Line\/|Telegram|; wv\)|GSA\//i.test(UA)||(isIOS&&!/Safari/i.test(UA)&&!/CriOS|FxiOS|EdgiOS/i.test(UA))};
+function installCard(always){if(standalone()||(LS.get('sayim-noinstall',false)&&!always))return '';if(!INSTALL&&!ENV.android&&!ENV.ios&&!always)return '';
+  return `<div class="card pad banner inst">${ic('down',22)}<div style="flex:1"><b>Telefona uygulama olarak yükle</b><div class="small muted">Ana ekrandan tek dokunuşla açılır, tam ekran çalışır.</div></div>${INSTALL?'<button class="btn pri sm" data-inst>Yükle</button>':'<button class="btn pri sm" data-guide>Nasıl?</button>'}${always?'':`<button class="btn ghost sm" data-noinst aria-label="Gizle">${ic('x',16)}</button>`}</div>`}
+function bindInstall(v){v.querySelectorAll('[data-inst]').forEach(b=>b.onclick=doInstall);v.querySelectorAll('[data-guide]').forEach(b=>b.onclick=installGuide);
   const n=v.querySelector('[data-noinst]');if(n)n.onclick=()=>{LS.set('sayim-noinstall',true);n.closest('.inst').remove()}}
-if('serviceWorker' in navigator&&location.protocol==='https:')window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));
+async function doInstall(){if(!INSTALL){installGuide();return}INSTALL.prompt();let ok=false;try{ok=(await INSTALL.userChoice).outcome==='accepted'}catch(_){}INSTALL=null;if(ok)toast('Yükleniyor… Birkaç saniye içinde ana ekranda görünür');if(S.me)renderView(true)}
+/* telefona ve tarayıcıya göre adım adım yükleme rehberi */
+function installGuide(){
+  const step=(n,t)=>`<li><b>${n}</b>${t?' — '+t:''}</li>`;
+  const sec=(id,title,body,open)=>`<details class="ig"${open?' open':''}><summary>${title}</summary><div>${body}</div></details>`;
+  const url=location.origin;
+  const inApp=`<p class="small" style="margin:0 0 8px">Bağlantıyı WhatsApp, Instagram gibi bir uygulamanın içinde açtıysanız ana ekrana eklenemez. Önce gerçek tarayıcıda açın:</p><ol>${ENV.ios?step('Sağ alttaki pusula / “Safari’de aç” düğmesine dokunun'):step('Sağ üstteki ⋮ menüsü','“Chrome’da aç” ya da “Tarayıcıda aç”')}${step('Ya da adresi kopyalayıp tarayıcıya yapıştırın')}</ol>`;
+  const android=`<ol>${step('Chrome’da sağ üstteki ⋮ menüsüne dokunun')}${step('“Uygulamayı yükle” ya da “Ana ekrana ekle”')}${step('Açılan pencerede “Yükle”ye basın')}</ol>
+    <div class="note"><b>Eklendi diyor ama ana ekranda yoksa:</b> Xiaomi, Redmi, POCO, Oppo, Realme, Vivo ve Huawei telefonlarda Chrome’un kısayol izni kapalıdır.<br><b>Ayarlar → Uygulamalar → Chrome → İzinler (Diğer izinler) → “Ana ekran kısayolları” → İzin ver</b>, sonra yeniden deneyin. Uygulama çekmecesine de bakın; bazı telefonlar ana ekrana değil oraya ekler.</div>`;
+  const samsung=`<ol>${step('Alttaki ≡ menüsüne dokunun')}${step('“Sayfayı ekle”')}${step('“Ana ekran”ı seçin')}</ol>`;
+  const ios=`<ol>${step(ENV.iosChrome?'Chrome’da sağ üstteki Paylaş (□↑) simgesine dokunun':'Safari’de alttaki Paylaş (□↑) simgesine dokunun')}${step('Listeyi aşağı kaydırıp “Ana Ekrana Ekle”')}${step('Sağ üstte “Ekle”')}</ol><p class="small muted" style="margin:6px 0 0">Firefox ve uygulama içi tarayıcılarda bu seçenek yoktur; Safari’de açın.</p>`;
+  const m=modal({title:'Telefona uygulama olarak yükle',body:`
+    ${standalone()?'<div class="note ok">Şu an zaten uygulama olarak açıksınız ✓</div>':''}
+    ${INSTALL?`<button class="btn pri lg" id="ig-now" style="width:100%;margin-bottom:12px">${ic('down',20)} Şimdi yükle</button>`:''}
+    ${ENV.inApp?`<div class="note warn">${inApp}</div>`:''}
+    ${sec('a','🤖 Android · Chrome',android,ENV.android&&!ENV.samsung)}
+    ${sec('s','🌐 Samsung İnternet',samsung,ENV.samsung)}
+    ${sec('i','🍎 iPhone / iPad',ios,ENV.ios)}
+    ${ENV.inApp?'':sec('w','💬 WhatsApp’tan açtıysanız',inApp,false)}
+    <div class="inrow" style="margin-top:12px"><input class="in mono" value="${esc(url)}" readonly id="ig-url"><button class="btn" id="ig-copy">Adresi kopyala</button></div>`});
+  if(m.q('#ig-now'))m.q('#ig-now').onclick=()=>{m.close();doInstall()};
+  m.q('#ig-copy').onclick=async()=>{try{await navigator.clipboard.writeText(url);toast('Adres kopyalandı')}catch(_){m.q('#ig-url').select();document.execCommand('copy');toast('Adres kopyalandı')}}}
+if('serviceWorker' in navigator&&window.isSecureContext)window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));
 
 start();
 </script>
