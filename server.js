@@ -45,7 +45,15 @@ const round3 = n => Math.round(n * 1000) / 1000;
 const trUpper = s => String(s || '').toLocaleUpperCase('tr-TR');
 /* madde kodu: tek harf (K, Ş, E, Z, R, B, M…) ve 5–9 rakam, örn. M0046369 */
 const isItemCode = s => /^[A-Za-zÇĞİÖŞÜçğıöşü]{1,3}\d{5,9}$/.test(String(s || ''));
-const pub = u => u && ({ id: u.id, username: u.username, name: u.name, email: u.email || '', phone: u.phone || '', role: u.role, active: !!u.active, status: u.status || (u.active ? 'active' : 'disabled'), note: u.note || '', location_id: u.location_id || '', theme: u.theme || '', created_at: u.created_at });
+/* yetkiler: yönetici hepsine sahip. perms hiç ayarlanmamışsa (eski hesaplar) raporlar dışında hepsi açık
+   (eskiden olduğu gibi: herkes yalnız kendi teslim/kabul/performansını görür); '' = hiçbiri */
+const PERMS = ['sayim', 'sayim_yonet', 'teslim', 'malkabul', 'katalog', 'rapor', 'ariza'];
+const PERMS_DEFAULT = PERMS.filter(p => p !== 'rapor');
+const permsOf = u => !u ? [] : u.role === 'admin' ? PERMS.slice() : u.perms == null ? PERMS_DEFAULT.slice() : String(u.perms).split(',').filter(p => PERMS.includes(p));
+const can = (u, p) => permsOf(u).includes(p);
+const need = (...ps) => (req, res, next) => (ps.some(p => can(req.user, p)) ? next() : res.status(403).json({ error: 'Bu işlem için yetkiniz yok. Yöneticinizden yetki isteyin.' }));
+const permsIn = v => { if (v === undefined) return undefined; if (v === null) return null; if (v === 'all') return PERMS.join(','); const a = (Array.isArray(v) ? v : String(v).split(',')).map(x => String(x).trim()).filter(p => PERMS.includes(p)); return PERMS.filter(p => a.includes(p)).join(','); };
+const pub = u => u && ({ perms: permsOf(u), permsAll: permsOf(u).length === PERMS.length, id: u.id, username: u.username, name: u.name, email: u.email || '', phone: u.phone || '', role: u.role, active: !!u.active, status: u.status || (u.active ? 'active' : 'disabled'), note: u.note || '', location_id: u.location_id || '', theme: u.theme || '', created_at: u.created_at });
 /* yönetici e-postası: bu adresle kayıt olan hesap onay beklemeden yönetici olur */
 const ADMIN_EMAIL = String(process.env.ADMIN_EMAIL || 'basemirhan28@gmail.com').trim().toLowerCase();
 function trTime(ms) {
@@ -335,7 +343,7 @@ app.post('/api/users', json('10kb'), wrap(auth), isAdmin, wrap(async (req, res) 
   if (await one('SELECT 1 x FROM users WHERE username = ?', username)) return res.status(409).json({ error: 'Bu kullanıcı adı kullanılıyor' });
   const id = newId();
   if (email && await one('SELECT 1 x FROM users WHERE lower(email) = ?', email)) return res.status(409).json({ error: 'Bu e-posta başka bir hesapta kayıtlı' });
-  await run("INSERT INTO users(id, username, name, email, role, pass, active, status, created_at) VALUES(?,?,?,?,?,?,1,'active',?)", id, username, name, email || null, role, hashPass(req.body.password), now());
+  await run("INSERT INTO users(id, username, name, email, role, pass, active, status, created_at, perms) VALUES(?,?,?,?,?,?,1,'active',?,?)", id, username, name, email || null, role, hashPass(req.body.password), now(), permsIn(req.body.perms) ?? null);
   const u = pub(await one('SELECT * FROM users WHERE id = ?', id)); broadcast({ type: 'user', user: u });
   if (email && mailEnabled() && req.body.sendMail) {
     sendMail({ to: email, subject: `${appName()} hesabınız açıldı`, text: `Kullanıcı adınız: ${username}`,
@@ -349,6 +357,7 @@ app.patch('/api/users/:id', json('10kb'), wrap(auth), isAdmin, wrap(async (req, 
   if (b.name !== undefined) { upd.name = str(b.name, 80); if (!upd.name) return res.status(400).json({ error: 'Ad boş olamaz' }); }
   if (b.email !== undefined) { const e = str(b.email, 190).toLowerCase(); if (e && !validEmail(e)) return res.status(400).json({ error: 'E-posta adresi geçersiz' }); upd.email = e || null; }
   if (b.role !== undefined) upd.role = b.role === 'admin' ? 'admin' : 'user';
+  if (b.perms !== undefined) upd.perms = permsIn(b.perms);
   if (b.location_id !== undefined) upd.location_id = b.location_id && await one('SELECT 1 x FROM locations WHERE id = ?', b.location_id) ? b.location_id : null;
   if (b.active !== undefined) { upd.active = b.active ? 1 : 0; upd.status = b.active ? 'active' : 'disabled'; }
   if (b.password) { if (String(b.password).length < 6) return res.status(400).json({ error: 'Şifre en az 6 karakter olmalı' }); upd.pass = hashPass(b.password); }
@@ -362,7 +371,10 @@ app.patch('/api/users/:id', json('10kb'), wrap(auth), isAdmin, wrap(async (req, 
 app.post('/api/users/:id/approve', json('10kb'), wrap(auth), isAdmin, wrap(async (req, res) => {
   const u = await one('SELECT * FROM users WHERE id = ?', req.params.id); if (!u) return res.status(404).json({ error: 'Kullanıcı bulunamadı' });
   const role = req.body.role === 'admin' ? 'admin' : 'user';
-  await run("UPDATE users SET status = 'active', active = 1, role = ?, approved_by = ?, approved_at = ? WHERE id = ?", role, req.user.id, now(), u.id); SESS.clear();
+  await run("UPDATE users SET status = 'active', active = 1, role = ?, approved_by = ?, approved_at = ? WHERE id = ?", role, req.user.id, now(), u.id);
+  if (req.body.perms !== undefined) await run('UPDATE users SET perms = ? WHERE id = ?', permsIn(req.body.perms), u.id);
+  if (req.body.location_id !== undefined) await run('UPDATE users SET location_id = ? WHERE id = ?', req.body.location_id && await one('SELECT 1 x FROM locations WHERE id = ?', req.body.location_id) ? req.body.location_id : null, u.id);
+  SESS.clear();
   const nu = await one('SELECT * FROM users WHERE id = ?', u.id); broadcast({ type: 'user', user: pub(nu) }); res.json({ user: pub(nu) });
   if (nu.email) sendMail({ to: nu.email, subject: `${appName()} · hesabınız onaylandı`, text: 'Hesabınız onaylandı. E-postanız ve şifrenizle giriş yapabilirsiniz.',
     html: mailLayout('Hesabınız onaylandı 🎉', `<p>Merhaba ${esc(nu.name)},</p><p>Hesabınız <b>${esc(req.user.name)}</b> tarafından onaylandı. E-posta adresiniz ve kayıt olurken belirlediğiniz şifreyle giriş yapabilirsiniz.</p>${kv([['E-posta', nu.email], ['Yetki', role === 'admin' ? 'Yönetici' : 'Kullanıcı']])}`, baseUrl() ? { url: baseUrl(), label: 'Giriş yap' } : null) });
@@ -383,7 +395,7 @@ app.delete('/api/users/:id', wrap(auth), isAdmin, wrap(async (req, res) => {
 /* ---- lokasyonlar ---- */
 const LOC_KINDS = new Set(['depo', 'magaza', 'raf', 'bolge', 'arac', 'diger']);
 app.get('/api/locations', wrap(auth), wrap(async (req, res) => res.json({ locations: await locationRows() })));
-app.post('/api/locations', json('20kb'), wrap(auth), wrap(async (req, res) => {
+app.post('/api/locations', json('20kb'), wrap(auth), need('katalog', 'sayim_yonet'), wrap(async (req, res) => {
   const name = str(req.body.name, 100); if (!name) return res.status(400).json({ error: 'Lokasyon adı gerekli' });
   if (await one('SELECT 1 x FROM locations WHERE lower(name) = lower(?)', name)) return res.status(409).json({ error: 'Bu adla bir lokasyon zaten var' });
   const id = newId();
@@ -391,7 +403,7 @@ app.post('/api/locations', json('20kb'), wrap(auth), wrap(async (req, res) => {
     LOC_KINDS.has(req.body.kind) ? req.body.kind : 'depo', str(req.body.address, 300) || null, str(req.body.note, 1000) || null, now(), req.user.id);
   broadcast({ type: 'locations' }); res.json({ id });
 }));
-app.patch('/api/locations/:id', json('20kb'), wrap(auth), wrap(async (req, res) => {
+app.patch('/api/locations/:id', json('20kb'), wrap(auth), need('katalog', 'sayim_yonet'), wrap(async (req, res) => {
   const l = await one('SELECT * FROM locations WHERE id = ?', req.params.id); if (!l) return res.status(404).json({ error: 'Lokasyon bulunamadı' });
   const b = req.body; const upd = {};
   if (b.name !== undefined) { upd.name = str(b.name, 100); if (!upd.name) return res.status(400).json({ error: 'Lokasyon adı gerekli' }); if (await one('SELECT 1 x FROM locations WHERE lower(name) = lower(?) AND id <> ?', upd.name, l.id)) return res.status(409).json({ error: 'Bu adla bir lokasyon zaten var' }); }
@@ -438,7 +450,7 @@ async function upsertProduct({ barcode, name, code, unit, category, price }, ove
   await run('INSERT INTO products(id, barcode, code, name, unit, category, price, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)', id, barcode, trUpper(str(code, 60)) || null, str(name, 200), str(unit, 20) || 'Adet', str(category, 80) || null, parsePrice(price), t, t);
   return await one('SELECT * FROM products WHERE id = ?', id);
 }
-app.post('/api/products', json('20kb'), wrap(auth), wrap(async (req, res) => {
+app.post('/api/products', json('20kb'), wrap(auth), need('katalog', 'sayim', 'malkabul'), wrap(async (req, res) => {
   if (!normCode(req.body.barcode)) return res.status(400).json({ error: 'Barkod gerekli' });
   const p = await upsertProduct(req.body, true);
   // açık sayımlarda adı boş kalan satırları da güncelle
@@ -455,7 +467,7 @@ const HEAD = {
   category: /^(kategori|category|grup|ürün grubu)$/,
   price: /^(fiyat|satış fiyatı|satis fiyati|birim fiyat|price|nakit fiyat|tutar)$/,
 };
-app.post('/api/products/import', wrap(auth), express.raw({ type: () => true, limit: '15mb' }), wrap(async (req, res) => {
+app.post('/api/products/import', wrap(auth), need('katalog'), express.raw({ type: () => true, limit: '15mb' }), wrap(async (req, res) => {
   let rows;
   try { const wb = XLSX.read(req.body, { type: 'buffer' }); rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }); }
   catch { return res.status(400).json({ error: 'Dosya okunamadı. Excel (.xlsx, .xls) veya CSV yükleyin.' }); }
@@ -479,6 +491,91 @@ app.post('/api/products/import', wrap(auth), express.raw({ type: () => true, lim
 const itemOut = i => ({ id: i.id, barcode: i.barcode, name: i.name || '', code: i.code || '', unit: i.unit || 'Adet', qty: round3(i.qty), scans: i.scans, first_at: i.first_at, updated_at: i.updated_at, last_by: i.last_by });
 async function countOut(id) { return (await countSummary('WHERE c.id = ?', id))[0] || null; }
 async function touchCount(id) { await run('UPDATE counts SET updated_at = ? WHERE id = ?', now(), id); }
+/* kör sayımı süren lokasyonlar (yönetici dışındakilere stok gösterilmez) */
+async function blindLocs(user) { if (user.role === 'admin') return []; return (await all("SELECT DISTINCT location_id FROM counts WHERE blind = 1 AND status = 'acik' AND location_id IS NOT NULL")).map(r => r.location_id); }
+async function snapshotExpected(c, user) {
+  const t = now();
+  for (const r of (await stockRows(c.location_id)).rows) {
+    if (!r.qty && !r.counted && !r.inn && !r.out) continue;
+    await run('INSERT INTO count_expected(count_id, barcode, code, name, qty, price, uploaded_at, uploaded_by) VALUES(?,?,?,?,?,?,?,?)', c.id, r.barcode, r.code || null, r.name || null, r.qty, r.price ?? null, t, user.id);
+  }
+}
+/* ---- bölgeler: sayım raf/koridor gibi parçalara bölünür, kişiye atanır ---- */
+async function zoneRows(countId) {
+  return (await all(`SELECT z.*, u.name user_name,
+      (SELECT COUNT(DISTINCT g.barcode) FROM count_log g WHERE g.count_id = z.count_id AND g.zone_id = z.id AND g.kind = 'scan' AND g.undone = 0) \`lines\`,
+      (SELECT COALESCE(SUM(g.delta),0) FROM count_log g WHERE g.count_id = z.count_id AND g.zone_id = z.id AND g.kind = 'scan' AND g.undone = 0) qty,
+      (SELECT MAX(g.at) FROM count_log g WHERE g.count_id = z.count_id AND g.zone_id = z.id AND g.undone = 0) last_at
+    FROM count_zones z LEFT JOIN users u ON u.id = z.user_id WHERE z.count_id = ? ORDER BY z.sort, z.created_at`, countId)).map(z => ({ ...z, lines: Number(z.lines), qty: round3(Number(z.qty)) }));
+}
+/* "A1-A10", "Raf 1-5" gibi aralıkları açar; virgül ya da satırla ayrılır */
+function zoneNames(v) {
+  const out = [];
+  for (const raw of String(v || '').split(/[\n,;]+/)) {
+    const t = raw.trim(); if (!t) continue;
+    const m = t.match(/^(.*?)(\d+)\s*[-–]\s*(?:\1)?(\d+)$/);
+    if (m && +m[3] >= +m[2] && +m[3] - +m[2] < 200) { for (let i = +m[2]; i <= +m[3]; i++) out.push((m[1] + i).slice(0, 60)); } else out.push(t.slice(0, 60));
+  }
+  return [...new Set(out)].slice(0, 300);
+}
+async function addZones(countId, names, userId) {
+  const list = zoneNames(names); let sort = Number((await one('SELECT COALESCE(MAX(sort), 0) m FROM count_zones WHERE count_id = ?', countId)).m);
+  for (const n of list) { if (await one('SELECT 1 x FROM count_zones WHERE count_id = ? AND name = ?', countId, n)) continue; await run('INSERT INTO count_zones(id, count_id, name, user_id, status, sort, created_at) VALUES(?,?,?,?,?,?,?)', newId(), countId, n, userId || null, 'acik', ++sort, now()); }
+  return list.length;
+}
+const zonesChanged = async countId => broadcast({ type: 'zones', countId, zones: await zoneRows(countId) });
+app.get('/api/counts/:id/zones', wrap(auth), wrap(async (req, res) => res.json({ zones: await zoneRows(req.params.id) })));
+app.post('/api/counts/:id/zones', json('20kb'), wrap(auth), need('sayim_yonet'), wrap(async (req, res) => {
+  const c = await one('SELECT id FROM counts WHERE id = ?', req.params.id); if (!c) return res.status(404).json({ error: 'Sayım bulunamadı' });
+  const uid = req.body.user_id && await one("SELECT id FROM users WHERE id = ? AND status = 'active'", req.body.user_id) ? req.body.user_id : null;
+  if (!await addZones(c.id, req.body.names, uid)) return res.status(400).json({ error: 'Bölge adı yazın (örn. A1-A10 ya da Raf 1, Raf 2)' });
+  await zonesChanged(c.id); res.json({ zones: await zoneRows(c.id) });
+}));
+app.patch('/api/counts/:id/zones/:zid', json('10kb'), wrap(auth), wrap(async (req, res) => {
+  const z = await one('SELECT * FROM count_zones WHERE id = ? AND count_id = ?', req.params.zid, req.params.id); if (!z) return res.status(404).json({ error: 'Bölge bulunamadı' });
+  const mgr = can(req.user, 'sayim_yonet'); const b = req.body; const upd = {};
+  if (b.name !== undefined || b.user_id !== undefined) {
+    if (!mgr) return res.status(403).json({ error: 'Bölgeyi yalnızca sayım sorumlusu düzenleyebilir' });
+    if (b.name !== undefined) { upd.name = str(b.name, 60); if (!upd.name) return res.status(400).json({ error: 'Ad boş olamaz' }); }
+    if (b.user_id !== undefined) upd.user_id = b.user_id && await one("SELECT id FROM users WHERE id = ? AND status = 'active'", b.user_id) ? b.user_id : null;
+  }
+  if (b.status !== undefined) {
+    if (!mgr && !(z.user_id === req.user.id || (!z.user_id && can(req.user, 'sayim')))) return res.status(403).json({ error: 'Bu bölge size atanmamış' });
+    upd.status = b.status === 'tamam' ? 'tamam' : 'acik'; upd.done_at = upd.status === 'tamam' ? now() : null; upd.done_by = upd.status === 'tamam' ? req.user.id : null;
+  }
+  const keys = Object.keys(upd); if (keys.length) await run(`UPDATE count_zones SET ${keys.map(k => k + ' = ?').join(', ')} WHERE id = ?`, ...keys.map(k => upd[k]), z.id);
+  await zonesChanged(z.count_id); res.json({ zones: await zoneRows(z.count_id) });
+}));
+app.delete('/api/counts/:id/zones/:zid', wrap(auth), need('sayim_yonet'), wrap(async (req, res) => {
+  const z = await one('SELECT * FROM count_zones WHERE id = ? AND count_id = ?', req.params.zid, req.params.id); if (!z) return res.status(404).json({ error: 'Bölge bulunamadı' });
+  await tx(async () => { await run('UPDATE count_log SET zone_id = NULL WHERE count_id = ? AND zone_id = ?', z.count_id, z.id); await run('DELETE FROM count_zones WHERE id = ?', z.id); });
+  await zonesChanged(z.count_id); res.json({ zones: await zoneRows(z.count_id) });
+}));
+
+/* ---- ürün geçmişi: bir ürünün tüm hareketleri ---- */
+app.get('/api/products/history/:code', wrap(auth), need('rapor'), wrap(async (req, res) => {
+  let bc = normCode(req.params.code); if (!bc) return res.status(400).json({ error: 'Barkod gerekli' });
+  if (isItemCode(bc) && !await one('SELECT 1 x FROM products WHERE barcode = ?', bc)) { const p = await one('SELECT barcode FROM products WHERE upper(code) = ?', trUpper(bc)); if (p) bc = p.barcode; }
+  const p = await one('SELECT * FROM products WHERE barcode = ?', bc);
+  const hidden = await blindLocs(req.user); const stock = [];
+  for (const l of await all('SELECT id, name FROM locations WHERE active = 1 ORDER BY name')) { const s = await stockOfIn(l.id, bc); if (s.has) stock.push({ location_id: l.id, location_name: l.name, qty: hidden.includes(l.id) ? null : s.qty, counted: s.counted }); }
+  const ev = [];
+  for (const r of await all(`SELECT g.count_id, g.user_id, g.kind, COUNT(*) n, SUM(g.delta) q, MIN(g.at) f, MAX(g.at) l, c.no, c.name cname, lo.name lname, u.name uname
+      FROM count_log g JOIN counts c ON c.id = g.count_id LEFT JOIN locations lo ON lo.id = c.location_id LEFT JOIN users u ON u.id = g.user_id
+      WHERE g.barcode = ? AND g.undone = 0 GROUP BY g.count_id, g.user_id, g.kind, c.no, c.name, lo.name, u.name ORDER BY MAX(g.at) DESC LIMIT 200`, bc))
+    ev.push({ type: r.kind === 'scan' ? 'scan' : r.kind === 'edit' ? 'edit' : 'remove', at: Number(r.l), from: Number(r.f), n: Number(r.n), qty: round3(Number(r.q)), user: r.uname || '', ref: `#${r.no} ${r.cname}`, count_id: r.count_id, location: r.lname || '' });
+  for (const r of await all(`SELECT c.id, c.no, c.name, c.closed_at, lo.name lname, u.name uname, i.qty FROM count_items i JOIN counts c ON c.id = i.count_id LEFT JOIN locations lo ON lo.id = c.location_id LEFT JOIN users u ON u.id = c.closed_by
+      WHERE i.barcode = ? AND c.status = 'tamamlandi' ORDER BY c.closed_at DESC LIMIT 100`, bc))
+    ev.push({ type: 'close', at: Number(r.closed_at), qty: round3(r.qty), user: r.uname || '', ref: `#${r.no} ${r.name}`, count_id: r.id, location: r.lname || '' });
+  for (const r of await all(`SELECT d.id, d.no, d.at, d.customer, u.name uname, lo.name lname, i.qty FROM delivery_items i JOIN deliveries d ON d.id = i.delivery_id LEFT JOIN users u ON u.id = d.user_id LEFT JOIN locations lo ON lo.id = COALESCE(i.location_id, d.location_id)
+      WHERE i.barcode = ? AND d.status = 'tamam' ORDER BY d.at DESC LIMIT 200`, bc))
+    ev.push({ type: 'deliver', at: Number(r.at), qty: -round3(r.qty), user: r.uname || '', ref: `Teslim #${r.no}${r.customer ? ' · ' + r.customer : ''}`, location: r.lname || '' });
+  for (const r of await all(`SELECT rc.id, rc.no, rc.at, rc.supplier, u.name uname, lo.name lname, i.qty FROM receipt_items i JOIN receipts rc ON rc.id = i.receipt_id LEFT JOIN users u ON u.id = rc.user_id LEFT JOIN locations lo ON lo.id = COALESCE(i.location_id, rc.location_id)
+      WHERE i.barcode = ? ORDER BY rc.at DESC LIMIT 200`, bc))
+    ev.push({ type: 'receive', at: Number(r.at), qty: round3(r.qty), user: r.uname || '', ref: `Mal kabul #${r.no}${r.supplier ? ' · ' + r.supplier : ''}`, location: r.lname || '' });
+  ev.sort((a, b) => b.at - a.at);
+  res.json({ barcode: bc, product: prodOut(p), stock, total: round3(stock.reduce((a, s) => a + (s.qty || 0), 0)), events: ev.slice(0, 400) });
+}));
 app.get('/api/counts', wrap(auth), wrap(async (req, res) => {
   const st = req.query.status; const loc = req.query.location;
   const w = []; const p = [];
@@ -486,24 +583,25 @@ app.get('/api/counts', wrap(auth), wrap(async (req, res) => {
   if (loc && validId(loc)) { w.push('c.location_id = ?'); p.push(loc); }
   res.json({ counts: await countSummary(w.length ? 'WHERE ' + w.join(' AND ') : '', ...p) });
 }));
-app.post('/api/counts', json('20kb'), wrap(auth), wrap(async (req, res) => {
+app.post('/api/counts', json('20kb'), wrap(auth), need('sayim_yonet'), wrap(async (req, res) => {
   const loc = req.body.location_id ? await one('SELECT * FROM locations WHERE id = ?', req.body.location_id) : null;
   if (!loc) return res.status(400).json({ error: 'Lokasyon seçin' });
   const no = (await one('SELECT COALESCE(MAX(no), 0) + 1 n FROM counts')).n;
   const name = str(req.body.name, 120) || `${loc.name} sayımı · ${new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date())}`;
   const id = newId(); const t = now();
-  await run('INSERT INTO counts(id, no, name, location_id, status, note, created_by, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)', id, no, name, loc.id, 'acik', str(req.body.note, 1000) || null, req.user.id, t, t);
+  await run('INSERT INTO counts(id, no, name, location_id, status, note, created_by, created_at, updated_at, blind) VALUES(?,?,?,?,?,?,?,?,?,?)', id, no, name, loc.id, 'acik', str(req.body.note, 1000) || null, req.user.id, t, t, req.body.blind ? 1 : 0);
+  if (req.body.zones) await addZones(id, req.body.zones, null);
   const c = await countOut(id); broadcast({ type: 'count', count: c }); res.json({ count: c });
 }));
 app.get('/api/counts/:id', wrap(auth), wrap(async (req, res) => {
   const c = await countOut(req.params.id); if (!c) return res.status(404).json({ error: 'Sayım bulunamadı' });
-  res.json({ count: c, items: (await all('SELECT * FROM count_items WHERE count_id = ? ORDER BY updated_at DESC', c.id)).map(itemOut), at: now() });
+  res.json({ count: c, zones: await zoneRows(c.id), items: (await all('SELECT * FROM count_items WHERE count_id = ? ORDER BY updated_at DESC', c.id)).map(itemOut), at: now() });
 }));
 /* değişenleri getir (canlı akış çalışmazsa yedek yoklama) */
 app.get('/api/counts/:id/changes', wrap(auth), wrap(async (req, res) => {
   const since = num(req.query.since, 0); const c = await countOut(req.params.id); if (!c) return res.status(404).json({ error: 'Sayım bulunamadı' });
   const t = now();
-  res.json({ count: c, items: (await all('SELECT * FROM count_items WHERE count_id = ? AND updated_at >= ?', c.id, since - 2000)).map(itemOut), ids: (await all('SELECT id FROM count_items WHERE count_id = ?', c.id)).map(r => r.id), at: t });
+  res.json({ count: c, zones: await zoneRows(c.id), items: (await all('SELECT * FROM count_items WHERE count_id = ? AND updated_at >= ?', c.id, since - 2000)).map(itemOut), ids: (await all('SELECT id FROM count_items WHERE count_id = ?', c.id)).map(r => r.id), at: t });
 }));
 async function openCountOr(res, id) {
   const c = await one('SELECT * FROM counts WHERE id = ?', id);
@@ -512,7 +610,7 @@ async function openCountOr(res, id) {
   return c;
 }
 /* okutma: aynı barkod varsa miktar üstüne eklenir */
-async function applyScan(c, user, { barcode, qty, cid, name, code }) {
+async function applyScan(c, user, { barcode, qty, cid, name, code, zone_id }) {
   barcode = normCode(barcode); if (!barcode) throw Object.assign(new Error('Barkod boş'), { status: 400 });
   if (isItemCode(barcode) && !await one('SELECT 1 x FROM products WHERE barcode = ?', barcode)) { const byCode = await one('SELECT barcode FROM products WHERE upper(code) = ? ORDER BY updated_at DESC', trUpper(barcode)); if (byCode) barcode = byCode.barcode; }
   const d = round3(num(qty, 1)); if (!d || Math.abs(d) > 1e6) throw Object.assign(new Error('Miktar geçersiz'), { status: 400 });
@@ -526,13 +624,14 @@ async function applyScan(c, user, { barcode, qty, cid, name, code }) {
          ON CONFLICT(count_id, barcode) DO UPDATE SET qty = qty + excluded.qty, scans = scans + 1, updated_at = excluded.updated_at, last_by = excluded.last_by,
          name = CASE WHEN count_items.name = '' THEN excluded.name ELSE count_items.name END, code = COALESCE(count_items.code, excluded.code)`,
       newId(), c.id, barcode, (p && p.name) || '', (p && p.code) || null, (p && p.unit) || 'Adet', d, t, t, user.name);
-    await run('INSERT INTO count_log(count_id, barcode, delta, kind, user_id, at, cid) VALUES(?,?,?,?,?,?,?)', c.id, barcode, d, 'scan', user.id, t, cid);
+    const zone = zone_id && validId(zone_id) && await one('SELECT id FROM count_zones WHERE id = ? AND count_id = ?', zone_id, c.id) ? zone_id : null;
+    await run('INSERT INTO count_log(count_id, barcode, delta, kind, user_id, at, cid, zone_id) VALUES(?,?,?,?,?,?,?,?)', c.id, barcode, d, 'scan', user.id, t, cid, zone);
     await touchCount(c.id);
     const it = await one('SELECT * FROM count_items WHERE count_id = ? AND barcode = ?', c.id, barcode);
     return { item: itemOut(it), known: !!(p && p.name), product: prodOut(p) };
   });
 }
-app.post('/api/counts/:id/scan', json('20kb'), wrap(auth), wrap(async (req, res) => {
+app.post('/api/counts/:id/scan', json('20kb'), wrap(auth), need('sayim'), wrap(async (req, res) => {
   const c = await openCountOr(res, req.params.id); if (!c) return;
   try {
     const r = await applyScan(c, req.user, req.body);
@@ -541,7 +640,7 @@ app.post('/api/counts/:id/scan', json('20kb'), wrap(auth), wrap(async (req, res)
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 }));
 /* çevrimdışı biriken okutmaları toplu gönder */
-app.post('/api/counts/:id/scan-batch', json('500kb'), wrap(auth), wrap(async (req, res) => {
+app.post('/api/counts/:id/scan-batch', json('500kb'), wrap(auth), need('sayim'), wrap(async (req, res) => {
   const c = await openCountOr(res, req.params.id); if (!c) return;
   const list = Array.isArray(req.body.scans) ? req.body.scans.slice(0, 2000) : [];
   const out = [];
@@ -549,7 +648,7 @@ app.post('/api/counts/:id/scan-batch', json('500kb'), wrap(auth), wrap(async (re
   res.json({ results: out });
 }));
 /* satır miktarını elle değiştir */
-app.patch('/api/counts/:id/items/:itemId', json('10kb'), wrap(auth), wrap(async (req, res) => {
+app.patch('/api/counts/:id/items/:itemId', json('10kb'), wrap(auth), need('sayim'), wrap(async (req, res) => {
   const c = await openCountOr(res, req.params.id); if (!c) return;
   const it = await one('SELECT * FROM count_items WHERE id = ? AND count_id = ?', req.params.itemId, c.id); if (!it) return res.status(404).json({ error: 'Satır bulunamadı' });
   const t = now();
@@ -564,14 +663,14 @@ app.patch('/api/counts/:id/items/:itemId', json('10kb'), wrap(auth), wrap(async 
   const ni = itemOut(await one('SELECT * FROM count_items WHERE id = ?', it.id));
   broadcast({ type: 'count-item', countId: c.id, item: ni, by: req.user.id }); res.json({ item: ni });
 }));
-app.delete('/api/counts/:id/items/:itemId', wrap(auth), wrap(async (req, res) => {
+app.delete('/api/counts/:id/items/:itemId', wrap(auth), need('sayim'), wrap(async (req, res) => {
   const c = await openCountOr(res, req.params.id); if (!c) return;
   const it = await one('SELECT * FROM count_items WHERE id = ? AND count_id = ?', req.params.itemId, c.id); if (!it) return res.status(404).json({ error: 'Satır bulunamadı' });
   await tx(async () => { await run('INSERT INTO count_log(count_id, barcode, delta, kind, user_id, at) VALUES(?,?,?,?,?,?)', c.id, it.barcode, -it.qty, 'delete', req.user.id, now()); await run('DELETE FROM count_items WHERE id = ?', it.id); await touchCount(c.id); });
   broadcast({ type: 'count-item-removed', countId: c.id, itemId: it.id }); res.json({ ok: true });
 }));
 /* son okutmamı geri al */
-app.post('/api/counts/:id/undo', wrap(auth), wrap(async (req, res) => {
+app.post('/api/counts/:id/undo', wrap(auth), need('sayim'), wrap(async (req, res) => {
   const c = await openCountOr(res, req.params.id); if (!c) return;
   const l = await one("SELECT * FROM count_log WHERE count_id = ? AND user_id = ? AND kind = 'scan' AND undone = 0 ORDER BY id DESC LIMIT 1", c.id, req.user.id);
   if (!l) return res.status(404).json({ error: 'Geri alınacak okutma yok' });
@@ -590,7 +689,7 @@ app.post('/api/counts/:id/undo', wrap(auth), wrap(async (req, res) => {
   else if (out && out.item) broadcast({ type: 'count-item', countId: c.id, item: out.item, by: req.user.id });
   res.json({ ok: true, barcode: l.barcode, delta: l.delta, ...out });
 }));
-app.patch('/api/counts/:id', json('20kb'), wrap(auth), wrap(async (req, res) => {
+app.patch('/api/counts/:id', json('20kb'), wrap(auth), need('sayim_yonet'), wrap(async (req, res) => {
   const c = await one('SELECT * FROM counts WHERE id = ?', req.params.id); if (!c) return res.status(404).json({ error: 'Sayım bulunamadı' });
   const upd = {};
   if (req.body.name !== undefined) { upd.name = str(req.body.name, 120); if (!upd.name) return res.status(400).json({ error: 'Ad boş olamaz' }); }
@@ -600,12 +699,15 @@ app.patch('/api/counts/:id', json('20kb'), wrap(auth), wrap(async (req, res) => 
 }));
 app.post('/api/counts/:id/close', json('10kb'), wrap(auth), wrap(async (req, res) => {
   const c = await openCountOr(res, req.params.id); if (!c) return;
-  if (c.created_by !== req.user.id && req.user.role !== 'admin') return res.status(403).json({ error: 'Sayımı yalnızca başlatan kişi veya yönetici kapatabilir' });
+  if (c.created_by !== req.user.id && !can(req.user, 'sayim_yonet')) return res.status(403).json({ error: 'Sayımı yalnızca başlatan kişi veya sayım sorumlusu kapatabilir' });
+  // kör sayım: sayım kapanmadan hemen önceki sistem stoğu "beklenen" olarak kaydedilir (elle Excel yüklenmediyse)
+  if (c.blind && c.location_id && !await one('SELECT 1 x FROM count_expected WHERE count_id = ?', c.id)) await snapshotExpected(c, req.user);
   await run("UPDATE counts SET status = 'tamamlandi', closed_at = ?, closed_by = ?, updated_at = ? WHERE id = ?", now(), req.user.id, now(), c.id);
   const co = await countOut(c.id); broadcast({ type: 'count', count: co });
+  const vr = c.blind ? await varianceRows(c.id) : null;
   let mail = null;
   if (getSettings().mailOnCountClose === '1' && notifyList().length) mail = await mailCount(c.id, notifyList(), req.user);
-  res.json({ count: co, mail });
+  res.json({ count: co, mail, variance: vr ? vr.totals : null });
 }));
 app.post('/api/counts/:id/reopen', wrap(auth), isAdmin, wrap(async (req, res) => {
   const c = await one('SELECT * FROM counts WHERE id = ?', req.params.id); if (!c) return res.status(404).json({ error: 'Sayım bulunamadı' });
@@ -613,7 +715,7 @@ app.post('/api/counts/:id/reopen', wrap(auth), isAdmin, wrap(async (req, res) =>
   const co = await countOut(c.id); broadcast({ type: 'count', count: co }); res.json({ count: co });
 }));
 app.delete('/api/counts/:id', wrap(auth), isAdmin, wrap(async (req, res) => {
-  await tx(async () => { for (const t of ['count_items', 'count_log', 'count_expected']) await run(`DELETE FROM ${t} WHERE count_id = ?`, req.params.id); await run('DELETE FROM counts WHERE id = ?', req.params.id); }); broadcast({ type: 'count-removed', countId: req.params.id }); res.json({ ok: true });
+  await tx(async () => { for (const t of ['count_items', 'count_log', 'count_expected', 'count_zones']) await run(`DELETE FROM ${t} WHERE count_id = ?`, req.params.id); await run('DELETE FROM counts WHERE id = ?', req.params.id); }); broadcast({ type: 'count-removed', countId: req.params.id }); res.json({ ok: true });
 }));
 
 /* ---- Excel ---- */
@@ -636,6 +738,14 @@ async function countWorkbook(id) {
     LEFT JOIN count_items i ON i.count_id = l.count_id AND i.barcode = l.barcode LEFT JOIN products p ON p.barcode = l.barcode WHERE l.count_id = ? ORDER BY l.id`, id);
   const KIND = { scan: 'Okutma', edit: 'Elle düzeltme', delete: 'Satır silme' };
   XLSX.utils.book_append_sheet(wb, sheet([['Zaman', 'Barkod', 'Ürün', 'Miktar', 'İşlem', 'Kullanıcı'], ...logs.map(l => [trTime(l.at), l.barcode, l.pname, round3(l.delta), (KIND[l.kind] || l.kind) + (l.undone ? ' (geri alındı)' : ''), l.uname || ''])], [18, 18, 40, 10, 22, 18]), 'Hareketler');
+  const zones = await zoneRows(id);
+  if (zones.length) {
+    const zl = [['Bölge', 'Sorumlu', 'Durum', 'Bitiş', 'Çeşit', 'Okutulan miktar'], ...zones.map(z => [z.name, z.user_name || '', z.status === 'tamam' ? 'Tamamlandı' : 'Devam ediyor', z.done_at ? trTime(z.done_at) : '', z.lines, z.qty]), [], ['Bölge', 'Barkod', 'Ürün', 'Miktar']];
+    for (const r of await all(`SELECT z.name zname, g.barcode, COALESCE(p.name, '') pname, SUM(g.delta) q FROM count_log g JOIN count_zones z ON z.id = g.zone_id LEFT JOIN products p ON p.barcode = g.barcode
+        WHERE g.count_id = ? AND g.kind = 'scan' AND g.undone = 0 GROUP BY z.name, z.sort, g.barcode, p.name ORDER BY z.sort, p.name`, id)) zl.push([r.zname, r.barcode, r.pname, round3(Number(r.q))]);
+    XLSX.utils.book_append_sheet(wb, sheet(zl, [16, 18, 40, 12, 10, 14]), 'Bölgeler');
+  }
+  if (c.blind && c.status !== 'acik') { const v = await varianceRows(id); if (v) { const vl = [['Durum', 'Barkod', 'Madde Kodu', 'Ürün', 'Sistem', 'Sayılan', 'Fark', 'Fark (TL)']]; for (const r of v.rows) vl.push([r.diff === 0 ? 'Tamam' : r.diff < 0 ? 'Eksik' : 'Fazla', r.barcode, r.code, r.name, r.expected, r.counted, r.diff, r.amount ?? '']); XLSX.utils.book_append_sheet(wb, sheet(vl, [8, 16, 12, 40, 10, 10, 10, 12]), 'Fark Raporu'); } }
   return { c, items, buf: XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), filename: `sayim-${c.no}-${slug(c.location_name || c.name)}-${fileDay(c.closed_at || c.created_at)}.xlsx` };
 }
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -644,7 +754,7 @@ function sendXlsx(res, buf, filename) {
   res.setHeader('Content-Disposition', `attachment; filename="${filename.replace(/[^\w.-]/g, '_')}"`);
   res.setHeader('Cache-Control', 'no-store'); res.end(buf);
 }
-app.get('/api/counts/:id/excel', wrap(auth), wrap(async (req, res) => { const w = await countWorkbook(req.params.id); if (!w) return res.status(404).json({ error: 'Sayım bulunamadı' }); sendXlsx(res, w.buf, w.filename); }));
+app.get('/api/counts/:id/excel', wrap(auth), need('rapor', 'sayim_yonet'), wrap(async (req, res) => { const w = await countWorkbook(req.params.id); if (!w) return res.status(404).json({ error: 'Sayım bulunamadı' }); sendXlsx(res, w.buf, w.filename); }));
 async function mailCount(id, to, user) {
   const w = await countWorkbook(id); if (!w) return { ok: false };
   const c = w.c; const total = round3(w.items.reduce((a, i) => a + i.qty, 0));
@@ -656,7 +766,7 @@ async function mailCount(id, to, user) {
     baseUrl() ? { url: `${baseUrl()}/#/sayim/${c.id}`, label: 'Sayımı aç' } : null);
   return sendMail({ to, subject: `Sayım #${c.no} · ${c.location_name || ''} · ${w.items.length} çeşit / ${total} adet`, html, text: `${c.name}: ${w.items.length} çeşit, toplam ${total}. Excel ektedir.`, attachments: [{ filename: w.filename, content: w.buf, contentType: XLSX_MIME }] });
 }
-app.post('/api/counts/:id/mail', json('10kb'), wrap(auth), wrap(async (req, res) => {
+app.post('/api/counts/:id/mail', json('10kb'), wrap(auth), need('rapor', 'sayim_yonet'), wrap(async (req, res) => {
   if (!mailEnabled()) return res.status(400).json({ error: 'E-posta gönderimi ayarlanmamış (sunucuda SMTP veya Bird ayarı yok).' });
   const extra = String(req.body.to || '').split(/[\s,;]+/).map(s => s.trim()).filter(validEmail);
   const to = extra.length ? extra : notifyList();
@@ -665,7 +775,7 @@ app.post('/api/counts/:id/mail', json('10kb'), wrap(auth), wrap(async (req, res)
   if (!r.ok) return res.status(502).json({ error: 'E-posta gönderilemedi: ' + (r.error || r.reason) });
   res.json({ ok: true, to: r.to });
 }));
-app.get('/api/excel/counts', wrap(auth), wrap(async (req, res) => {
+app.get('/api/excel/counts', wrap(auth), need('rapor'), wrap(async (req, res) => {
   const counts = await countSummary(); const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, sheet([['No', 'Sayım', 'Lokasyon', 'Durum', 'Başlatan', 'Başlangıç', 'Bitiş', 'Ürün Çeşidi', 'Toplam Miktar'],
     ...counts.map(c => [c.no, c.name, c.location_name || '', c.status === 'acik' ? 'Devam ediyor' : 'Tamamlandı', c.created_by_name || '', trTime(c.created_at), trTime(c.closed_at), c.lines, round3(c.total)])], [6, 36, 22, 14, 18, 18, 18, 12, 14]), 'Sayımlar');
@@ -678,7 +788,7 @@ app.get('/api/excel/counts', wrap(auth), wrap(async (req, res) => {
   XLSX.utils.book_append_sheet(wb, sheet([['Lokasyon', 'Barkod', 'Ürün Kodu', 'Ürün Adı', 'Son Sayılan Miktar'], ...last.map(r => [r.lname, r.barcode, r.code || '', r.name || '', round3(r.qty)])], [22, 18, 14, 40, 16]), 'Lokasyon Stok');
   sendXlsx(res, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), `sayimlar-${fileDay()}.xlsx`);
 }));
-app.get('/api/excel/products', wrap(auth), wrap(async (req, res) => {
+app.get('/api/excel/products', wrap(auth), need('rapor', 'katalog'), wrap(async (req, res) => {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, sheet([['Barkod', 'Ürün Kodu', 'Ürün Adı', 'Birim', 'Kategori', 'Fiyat'], ...(await all('SELECT * FROM products ORDER BY name COLLATE NOCASE')).map(p => [p.barcode, p.code || '', p.name || '', p.unit || '', p.category || '', p.price ?? ''])], [18, 14, 44, 8, 18, 12]), 'Ürünler');
   sendXlsx(res, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), `urunler-${fileDay()}.xlsx`);
@@ -708,7 +818,7 @@ function ticketMailRows(t) {
 }
 const ticketCta = t => (baseUrl() ? { url: `${baseUrl()}/#/kayit/${t.id}`, label: 'Kaydı aç' } : null);
 async function userEmail(id) { const u = id && await one('SELECT email, active FROM users WHERE id = ?', id); return u && u.active && u.email ? u.email : null; }
-app.get('/api/tickets', wrap(auth), wrap(async (req, res) => {
+app.get('/api/tickets', wrap(auth), need('ariza'), wrap(async (req, res) => {
   const w = []; const p = [];
   if (T_KIND[req.query.kind]) { w.push('t.kind = ?'); p.push(req.query.kind); }
   if (req.query.status === 'aktif') w.push("t.status IN ('acik','islemde','beklemede')");
@@ -717,7 +827,7 @@ app.get('/api/tickets', wrap(auth), wrap(async (req, res) => {
   if (req.query.mine === '1') { w.push('(t.created_by = ? OR t.assigned_to = ?)'); p.push(req.user.id, req.user.id); }
   res.json({ tickets: await ticketRows(w.length ? 'WHERE ' + w.join(' AND ') : '', ...p) });
 }));
-app.post('/api/tickets', json('50kb'), wrap(auth), wrap(async (req, res) => {
+app.post('/api/tickets', json('50kb'), wrap(auth), need('ariza'), wrap(async (req, res) => {
   const b = req.body; const kind = T_KIND[b.kind] ? b.kind : null; if (!kind) return res.status(400).json({ error: 'Kayıt türü seçin (arıza / talep)' });
   const title = str(b.title, 160); if (!title) return res.status(400).json({ error: 'Başlık gerekli' });
   const loc = b.location_id ? await one('SELECT id FROM locations WHERE id = ?', b.location_id) : null;
@@ -736,13 +846,13 @@ app.post('/api/tickets', json('50kb'), wrap(auth), wrap(async (req, res) => {
     if (to.length) sendMail({ to, subject: `Yeni ${T_KIND[kind].toLocaleLowerCase('tr-TR')} kaydı #${no}: ${title}${tk.location_name ? ' · ' + tk.location_name : ''}`, html: mailLayout(`Yeni ${T_KIND[kind].toLocaleLowerCase('tr-TR')} kaydı`, ticketMailRows(tk), ticketCta(tk)), text: `${tLabel(tk)}: ${title}` });
   }
 }));
-app.get('/api/tickets/:id', wrap(auth), wrap(async (req, res) => {
+app.get('/api/tickets/:id', wrap(auth), need('ariza'), wrap(async (req, res) => {
   const t = await ticketOut(req.params.id); if (!t) return res.status(404).json({ error: 'Kayıt bulunamadı' });
   res.json({ ticket: t,
     events: await all('SELECT e.*, u.name user_name FROM ticket_events e LEFT JOIN users u ON u.id = e.user_id WHERE e.ticket_id = ? ORDER BY e.id', t.id),
     files: await all('SELECT id, mime, name, size, created_at FROM files WHERE ticket_id = ? ORDER BY created_at', t.id) });
 }));
-app.patch('/api/tickets/:id', json('50kb'), wrap(auth), wrap(async (req, res) => {
+app.patch('/api/tickets/:id', json('50kb'), wrap(auth), need('ariza'), wrap(async (req, res) => {
   const old = await one('SELECT * FROM tickets WHERE id = ?', req.params.id); if (!old) return res.status(404).json({ error: 'Kayıt bulunamadı' });
   const b = req.body; const upd = {}; const evs = [];
   if (b.status !== undefined && T_STATUS[b.status] && b.status !== old.status) { upd.status = b.status; upd.closed_at = ['tamamlandi', 'iptal'].includes(b.status) ? now() : null; evs.push(['status', `${T_STATUS[old.status]} → ${T_STATUS[b.status]}`]); }
@@ -772,7 +882,7 @@ app.patch('/api/tickets/:id', json('50kb'), wrap(auth), wrap(async (req, res) =>
     if (to && upd.assigned_to !== req.user.id) sendMail({ to, subject: `${tLabel(tk)} size atandı: ${tk.title}`, html: mailLayout(`${tLabel(tk)} size atandı`, ticketMailRows(tk), ticketCta(tk)), text: `${tLabel(tk)} size atandı` });
   }
 }));
-app.post('/api/tickets/:id/comments', json('20kb'), wrap(auth), wrap(async (req, res) => {
+app.post('/api/tickets/:id/comments', json('20kb'), wrap(auth), need('ariza'), wrap(async (req, res) => {
   const t = await one('SELECT * FROM tickets WHERE id = ?', req.params.id); if (!t) return res.status(404).json({ error: 'Kayıt bulunamadı' });
   const text = str(req.body.text, 3000); if (!text) return res.status(400).json({ error: 'Yorum boş' });
   await run('INSERT INTO ticket_events(ticket_id, user_id, kind, text, at) VALUES(?,?,?,?,?)', t.id, req.user.id, 'comment', text, now());
@@ -782,7 +892,7 @@ app.post('/api/tickets/:id/comments', json('20kb'), wrap(auth), wrap(async (req,
   if (to.length && getSettings().mailOnTicketStatus === '1') sendMail({ to, subject: `${tLabel(tk)} yeni yorum: ${tk.title}`, html: mailLayout(`${tLabel(tk)} · yeni yorum`, `<p><b>${esc(req.user.name)}</b> yazdı:</p><p style="padding:12px;background:#F5F8F7;border-radius:8px;white-space:pre-wrap">${esc(text)}</p>` + ticketMailRows(tk), ticketCta(tk)), text });
 }));
 app.delete('/api/tickets/:id', wrap(auth), isAdmin, wrap(async (req, res) => { await tx(async () => { await run('DELETE FROM ticket_events WHERE ticket_id = ?', req.params.id); await run('DELETE FROM files WHERE ticket_id = ?', req.params.id); await run('DELETE FROM tickets WHERE id = ?', req.params.id); }); broadcast({ type: 'ticket-removed', ticketId: req.params.id }); res.json({ ok: true }); }));
-app.post('/api/tickets/:id/files', wrap(auth), express.raw({ type: () => true, limit: MAX_FILE }), wrap(async (req, res) => {
+app.post('/api/tickets/:id/files', wrap(auth), need('ariza'), express.raw({ type: () => true, limit: MAX_FILE }), wrap(async (req, res) => {
   const t = await one('SELECT id FROM tickets WHERE id = ?', req.params.id); if (!t) return res.status(404).json({ error: 'Kayıt bulunamadı' });
   const mime = String(req.headers['content-type'] || '').split(';')[0].trim();
   if (!IMG_TYPES.has(mime)) return res.status(400).json({ error: 'Yalnızca fotoğraf veya PDF eklenebilir' });
@@ -804,7 +914,7 @@ app.delete('/api/files/:id', wrap(auth), wrap(async (req, res) => {
   if (f.created_by !== req.user.id && req.user.role !== 'admin') return res.status(403).json({ error: 'Yalnızca ekleyen kişi veya yönetici silebilir' });
   await run('DELETE FROM files WHERE id = ?', f.id); broadcast({ type: 'ticket', ticket: await ticketOut(f.ticket_id) }); res.json({ ok: true });
 }));
-app.get('/api/excel/tickets', wrap(auth), wrap(async (req, res) => {
+app.get('/api/excel/tickets', wrap(auth), need('ariza', 'rapor'), wrap(async (req, res) => {
   const rows = await ticketRows(T_KIND[req.query.kind] ? 'WHERE t.kind = ?' : '', ...(T_KIND[req.query.kind] ? [req.query.kind] : []));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, sheet([['Tür', 'No', 'Başlık', 'Durum', 'Öncelik', 'Lokasyon', 'Ürün', 'Barkod', 'Miktar', 'Açıklama', 'Açan', 'Sorumlu', 'Açılış', 'Kapanış', 'Son Güncelleme'],
@@ -857,21 +967,22 @@ async function resolveLoc(user, bc, mode = 'out') {
   }
   return cand.length ? cand.sort((a, b) => b.qty - a.qty)[0].id : locs[0].id;
 }
-app.post('/api/stock/lookup', json('100kb'), wrap(auth), wrap(async (req, res) => {
+app.post('/api/stock/lookup', json('100kb'), wrap(auth), need('teslim', 'rapor', 'malkabul'), wrap(async (req, res) => {
   const out = [];
   for (const raw of (Array.isArray(req.body.barcodes) ? req.body.barcodes.slice(0, 300) : [])) {
     let bc = normCode(raw); if (!bc) continue;
     if (isItemCode(bc) && !await one('SELECT 1 x FROM products WHERE barcode = ?', bc)) { const p = await one('SELECT barcode FROM products WHERE upper(code) = ?', trUpper(bc)); if (p) bc = p.barcode; }
     const loc = await resolveLoc(req.user, bc); if (!loc) { out.push({ barcode: raw, qty: null }); continue; }
     const st = await stockOfIn(loc, bc); const l = await one('SELECT name FROM locations WHERE id = ?', loc);
-    out.push({ barcode: raw, resolved: bc, location_id: loc, location_name: l ? l.name : '', qty: st.qty });
+    out.push({ barcode: raw, resolved: bc, location_id: loc, location_name: l ? l.name : '', qty: (await blindLocs(req.user)).includes(loc) ? null : st.qty });
   }
   res.json({ rows: out });
 }));
 /* tüm lokasyonların toplamı: her ürünün lokasyon dökümüyle */
-async function stockAll() {
+async function stockAll(skip = []) {
   const m = new Map();
   for (const l of await all('SELECT id, name FROM locations WHERE active = 1 ORDER BY name')) {
+    if (skip.includes(l.id)) continue;
     for (const r of (await stockRows(l.id)).rows) {
       let t = m.get(r.barcode); if (!t) { t = { ...r, counted: 0, out: 0, inn: 0, qty: 0, locs: [] }; m.set(r.barcode, t); }
       t.counted = round3(t.counted + r.counted); t.out = round3(t.out + r.out); t.inn = round3(t.inn + r.inn); t.qty = round3(t.qty + r.qty);
@@ -880,8 +991,10 @@ async function stockAll() {
   }
   return [...m.values()].sort((a, b) => (a.name || '~').localeCompare(b.name || '~', 'tr'));
 }
-app.get('/api/stock', wrap(auth), wrap(async (req, res) => {
-  if (req.query.location === 'all') return res.json({ location: { id: 'all', name: 'Tüm lokasyonlar' }, all: true, rows: await stockAll(), base: null, at: now() });
+app.get('/api/stock', wrap(auth), need('rapor'), wrap(async (req, res) => {
+  const hidden = await blindLocs(req.user);
+  if (req.query.location === 'all') return res.json({ location: { id: 'all', name: 'Tüm lokasyonlar' }, all: true, rows: await stockAll(hidden), hidden: hidden.length, base: null, at: now() });
+  if (hidden.includes(String(req.query.location))) return res.status(403).json({ error: 'Bu lokasyonda kör sayım sürüyor; stok sayım bitince görünür.' });
   const loc = await one('SELECT * FROM locations WHERE id = ?', String(req.query.location || '')); if (!loc) return res.status(400).json({ error: 'Lokasyon seçin' });
   res.json({ location: { id: loc.id, name: loc.name }, ...await stockRows(loc.id), at: now() });
 }));
@@ -925,12 +1038,12 @@ async function createDelivery(user, b) {
     return { delivery: await deliveryOut(id) };
   });
 }
-app.post('/api/deliveries', json('300kb'), wrap(auth), wrap(async (req, res) => {
+app.post('/api/deliveries', json('300kb'), wrap(auth), need('teslim'), wrap(async (req, res) => {
   try { const r = await createDelivery(req.user, req.body); if (!r.dup) broadcast({ type: 'delivery', delivery: r.delivery }); res.json(r); }
   catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 }));
 /* çevrimdışı biriken teslimler toplu */
-app.post('/api/deliveries/batch', json('2mb'), wrap(auth), wrap(async (req, res) => {
+app.post('/api/deliveries/batch', json('2mb'), wrap(auth), need('teslim'), wrap(async (req, res) => {
   const out = [];
   for (const b of Array.isArray(req.body.deliveries) ? req.body.deliveries.slice(0, 300) : []) {
     try { const r = await createDelivery(req.user, b); out.push({ cid: b.cid, ok: true, id: r.delivery.id, no: r.delivery.no }); if (!r.dup) broadcast({ type: 'delivery', delivery: r.delivery }); }
@@ -940,7 +1053,7 @@ app.post('/api/deliveries/batch', json('2mb'), wrap(auth), wrap(async (req, res)
 }));
 function deliveryFilter(req) {
   const w = []; const p = [];
-  const uid = req.user.role === 'admin' ? (validId(req.query.user || '') ? req.query.user : '') : req.user.id; // kullanıcı yalnız kendi teslimlerini görür
+  const uid = can(req.user, 'rapor') ? (validId(req.query.user || '') ? req.query.user : '') : req.user.id; // kullanıcı yalnız kendi teslimlerini görür
   if (uid) { w.push('d.user_id = ?'); p.push(uid); }
   const from = num(req.query.from, 0), to = num(req.query.to, 0);
   if (from) { w.push('d.at >= ?'); p.push(from); } if (to) { w.push('d.at < ?'); p.push(to); }
@@ -960,7 +1073,7 @@ async function deliverySummary(w, p) {
     GROUP BY u.id, i.barcode ORDER BY u.name COLLATE NOCASE, qty DESC`, ...p)).map(r => ({ ...r, qty: round3(r.qty), amount: round3(r.amount || 0) }));
 }
 app.get('/api/deliveries/summary', wrap(auth), wrap(async (req, res) => { const [w, p] = deliveryFilter(req); res.json({ rows: await deliverySummary(w, p) }); }));
-app.get('/api/deliveries/:id', wrap(auth), wrap(async (req, res) => { const d = await deliveryOut(req.params.id); if (!d || (req.user.role !== 'admin' && d.user_id !== req.user.id)) return res.status(404).json({ error: 'Teslim bulunamadı' }); res.json({ delivery: d }); }));
+app.get('/api/deliveries/:id', wrap(auth), wrap(async (req, res) => { const d = await deliveryOut(req.params.id); if (!d || (!can(req.user, 'rapor') && d.user_id !== req.user.id)) return res.status(404).json({ error: 'Teslim bulunamadı' }); res.json({ delivery: d }); }));
 async function deliveriesSheet(rows) {
   const lines = [['Teslim No', 'Tarih', 'Teslim Eden', 'Madde Kodu', 'Ürün', 'Barkod', 'Miktar', 'Fiyat', 'Tutar (TL)', 'Düşülen Lokasyon', 'Müşteri', 'Telefon', 'Not', 'Aktarım']];
   for (const d of rows) for (const i of await all('SELECT i.*, l.name lname FROM delivery_items i LEFT JOIN locations l ON l.id = COALESCE(i.location_id, ?) WHERE i.delivery_id = ? ORDER BY i.id', d.location_id, d.id))
@@ -982,7 +1095,7 @@ async function stockSheet(locIds) {
     for (const r of (await stockRows(l.id)).rows) lines.push([l.name, r.barcode, r.code, r.name, r.counted, r.inn, r.out, r.qty, r.price ?? '', r.price != null ? round3(r.qty * r.price) : '']); }
   return sheet(lines, [20, 16, 12, 40, 10, 10, 12, 12, 10, 12]);
 }
-app.get('/api/excel/stock', wrap(auth), wrap(async (req, res) => {
+app.get('/api/excel/stock', wrap(auth), need('rapor'), wrap(async (req, res) => {
   const one_ = req.query.location && validId(req.query.location);
   const ids = one_ ? [req.query.location] : (await all('SELECT id FROM locations WHERE active = 1 ORDER BY name')).map(r => r.id);
   const wb = XLSX.utils.book_new();
@@ -992,7 +1105,7 @@ app.get('/api/excel/stock', wrap(auth), wrap(async (req, res) => {
   XLSX.utils.book_append_sheet(wb, await stockSheet(ids), one_ ? 'Stok' : 'Lokasyonlar');
   sendXlsx(res, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), `stok-${fileDay()}.xlsx`);
 }));
-app.get('/api/day-closes', wrap(auth), wrap(async (req, res) => res.json({ days: (await all('SELECT day, at, summary, mailed FROM day_closes ORDER BY day DESC LIMIT 30')).map(d => ({ ...d, summary: JSON.parse(d.summary || '{}') })) })));
+app.get('/api/day-closes', wrap(auth), need('rapor'), wrap(async (req, res) => res.json({ days: (await all('SELECT day, at, summary, mailed FROM day_closes ORDER BY day DESC LIMIT 30')).map(d => ({ ...d, summary: JSON.parse(d.summary || '{}') })) })));
 
 /* ---- ayarlar ---- */
 app.get('/api/settings', wrap(auth), isAdmin, wrap(async (req, res) => {
@@ -1075,7 +1188,7 @@ async function runDayClose(day, { force } = {}) {
   return { ok: true, mailed, summary: S2, buf };
 }
 async function dailyReport() { const r = await runDayClose(fileDay(), { force: true }); return r.mailed ? { ok: true } : { ok: false, reason: mailEnabled() ? 'no_recipient' : 'no_mail' }; }
-app.get('/api/excel/day/:day', wrap(auth), wrap(async (req, res) => {
+app.get('/api/excel/day/:day', wrap(auth), need('rapor'), wrap(async (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(req.params.day)) return res.status(400).json({ error: 'Tarih geçersiz' });
   const r = await buildDayClose(req.params.day); const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, await deliveriesSheet(r.dels), 'Elden Teslim'); XLSX.utils.book_append_sheet(wb, summarySheet(await deliverySummary('WHERE d.at >= ? AND d.at < ?', [r.d0, r.d0 + 864e5])), 'Kişi Bazında'); if (r.late.length) XLSX.utils.book_append_sheet(wb, await deliveriesSheet(r.late), 'Geç Aktarılan');
@@ -1130,10 +1243,10 @@ async function receiptOut(id) {
   if (!r.location_name) r.location_name = [...new Set(r.items.map(i => i.location_name).filter(Boolean))].join(', ');
   r.lines = r.items.length; r.total = round3(r.items.reduce((a, i) => a + i.qty, 0)); return r;
 }
-app.post('/api/receipts', json('500kb'), wrap(auth), wrap(async (req, res) => {
+app.post('/api/receipts', json('500kb'), wrap(auth), need('malkabul'), wrap(async (req, res) => {
   try { const r = await createReceipt(req.user, req.body); if (!r.dup) broadcast({ type: 'delivery' }); res.json(r); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 }));
-app.post('/api/receipts/batch', json('2mb'), wrap(auth), wrap(async (req, res) => {
+app.post('/api/receipts/batch', json('2mb'), wrap(auth), need('malkabul'), wrap(async (req, res) => {
   const out = [];
   for (const b of Array.isArray(req.body.receipts) ? req.body.receipts.slice(0, 200) : []) { try { const r = await createReceipt(req.user, b); out.push({ cid: b.cid, ok: true, no: r.receipt.no }); } catch (e) { out.push({ cid: b.cid, ok: false, error: e.message }); } }
   if (out.some(x => x.ok)) broadcast({ type: 'delivery' }); res.json({ results: out });
@@ -1141,11 +1254,11 @@ app.post('/api/receipts/batch', json('2mb'), wrap(auth), wrap(async (req, res) =
 app.get('/api/receipts', wrap(auth), wrap(async (req, res) => {
   const w = []; const p = []; const from = num(req.query.from, 0), to = num(req.query.to, 0);
   if (from) { w.push('r.at >= ?'); p.push(from); } if (to) { w.push('r.at < ?'); p.push(to); }
-  if (req.user.role !== 'admin') { w.push('r.user_id = ?'); p.push(req.user.id); }
+  if (!can(req.user, 'rapor')) { w.push('r.user_id = ?'); p.push(req.user.id); }
   const rows = await all(`SELECT r.id FROM receipts r ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY r.at DESC LIMIT 300`, ...p);
   const list = []; for (const r of rows) list.push(await receiptOut(r.id)); res.json({ receipts: list });
 }));
-app.get('/api/excel/receipts', wrap(auth), wrap(async (req, res) => {
+app.get('/api/excel/receipts', wrap(auth), need('rapor'), wrap(async (req, res) => {
   const lines = [['Kabul No', 'Tarih', 'Lokasyon', 'Kabul Eden', 'Tedarikçi', 'İrsaliye/Fatura No', 'Madde Kodu', 'Ürün', 'Barkod', 'Miktar', 'Fiyat', 'Tutar (TL)', 'Not']];
   for (const r of await all('SELECT r.*, l.name lname, u.name uname FROM receipts r LEFT JOIN locations l ON l.id = r.location_id LEFT JOIN users u ON u.id = r.user_id ORDER BY r.at DESC'))
     for (const i of await all('SELECT i.*, l.name ilname FROM receipt_items i LEFT JOIN locations l ON l.id = i.location_id WHERE i.receipt_id = ? ORDER BY i.id', r.id)) lines.push([r.no, trTime(r.at), i.ilname || r.lname || '', r.uname || '', r.supplier || '', r.doc_no || '', i.code || '', i.name || '', i.barcode, round3(i.qty), i.price ?? '', i.price != null ? round3(i.qty * i.price) : '', r.note || '']);
@@ -1155,7 +1268,7 @@ app.get('/api/excel/receipts', wrap(auth), wrap(async (req, res) => {
 
 /* ---- fark raporu: sistem stoğu (Excel) ile sayılan karşılaştırılır ---- */
 const EXP_HEAD = { barcode: HEAD.barcode, code: HEAD.code, name: HEAD.name, qty: /^(miktar|stok|stok miktarı|sistem stoğu|sistem miktarı|adet|qty|quantity|beklenen|mevcut)$/, price: HEAD.price };
-app.post('/api/counts/:id/expected', wrap(auth), express.raw({ type: () => true, limit: '15mb' }), wrap(async (req, res) => {
+app.post('/api/counts/:id/expected', wrap(auth), need('sayim_yonet'), express.raw({ type: () => true, limit: '15mb' }), wrap(async (req, res) => {
   const c = await one('SELECT * FROM counts WHERE id = ?', req.params.id); if (!c) return res.status(404).json({ error: 'Sayım bulunamadı' });
   let rows; try { const wb = XLSX.read(req.body, { type: 'buffer' }); rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }); } catch { return res.status(400).json({ error: 'Dosya okunamadı. Excel (.xlsx, .xls) veya CSV yükleyin.' }); }
   const low = x => String(x).trim().toLocaleLowerCase('tr-TR');
@@ -1177,7 +1290,7 @@ app.post('/api/counts/:id/expected', wrap(auth), express.raw({ type: () => true,
   });
   res.json({ rows: agg.size, skipped });
 }));
-app.delete('/api/counts/:id/expected', wrap(auth), wrap(async (req, res) => { await run('DELETE FROM count_expected WHERE count_id = ?', req.params.id); res.json({ ok: true }); }));
+app.delete('/api/counts/:id/expected', wrap(auth), need('sayim_yonet'), wrap(async (req, res) => { await run('DELETE FROM count_expected WHERE count_id = ?', req.params.id); res.json({ ok: true }); }));
 async function varianceRows(countId) {
   const exp = await all('SELECT * FROM count_expected WHERE count_id = ?', countId); if (!exp.length) return null;
   const cnt = await all('SELECT barcode, name, code, qty FROM count_items WHERE count_id = ?', countId);
@@ -1194,12 +1307,14 @@ async function varianceRows(countId) {
   const sum = f => round3(rows.filter(f).reduce((a, r) => a + r.diff, 0)); const sumA = f => round3(rows.filter(f).reduce((a, r) => a + (r.amount || 0), 0));
   return { rows, totals: { items: rows.length, ok: rows.filter(r => r.diff === 0).length, missingQty: -sum(r => r.diff < 0), missingAmount: -sumA(r => r.diff < 0), extraQty: sum(r => r.diff > 0), extraAmount: sumA(r => r.diff > 0), netAmount: sumA(() => true), noPrice: rows.filter(r => r.diff !== 0 && r.price == null).length } };
 }
-app.get('/api/counts/:id/variance', wrap(auth), wrap(async (req, res) => {
+app.get('/api/counts/:id/variance', wrap(auth), need('rapor', 'sayim_yonet'), wrap(async (req, res) => {
   const c = await countOut(req.params.id); if (!c) return res.status(404).json({ error: 'Sayım bulunamadı' });
+  if (c.blind && c.status === 'acik' && req.user.role !== 'admin') return res.status(403).json({ error: 'Kör sayım: fark raporu sayım kapanınca açılır' });
   res.json({ count: c, variance: await varianceRows(c.id) });
 }));
-app.get('/api/counts/:id/variance/excel', wrap(auth), wrap(async (req, res) => {
-  const c = await countOut(req.params.id); const v = c && await varianceRows(c.id); if (!v) return res.status(404).json({ error: 'Önce sistem stoğu Excel’ini yükleyin' });
+app.get('/api/counts/:id/variance/excel', wrap(auth), need('rapor', 'sayim_yonet'), wrap(async (req, res) => {
+  const c = await countOut(req.params.id); if (c && c.blind && c.status === 'acik' && req.user.role !== 'admin') return res.status(403).json({ error: 'Kör sayım: fark raporu sayım kapanınca açılır' });
+  const v = c && await varianceRows(c.id); if (!v) return res.status(404).json({ error: 'Önce sistem stoğu Excel’ini yükleyin' });
   const t = v.totals; const wb = XLSX.utils.book_new();
   const head = [[appName() + ' · Fark Raporu'], [], ['Sayım', `#${c.no} ${c.name}`], ['Lokasyon', c.location_name || ''], ['Eksik', `${t.missingQty} adet · ${t.missingAmount} TL`], ['Fazla', `${t.extraQty} adet · ${t.extraAmount} TL`], ['Net fark (TL)', t.netAmount], [],
     ['Durum', 'Barkod', 'Madde Kodu', 'Ürün', 'Sistem', 'Sayılan', 'Fark', 'Fiyat', 'Fark (TL)']];
@@ -1211,7 +1326,7 @@ app.get('/api/counts/:id/variance/excel', wrap(auth), wrap(async (req, res) => {
 /* ---- performans: kim ne kadar saydı, teslim etti, kabul etti ---- */
 app.get('/api/performance', wrap(auth), wrap(async (req, res) => {
   const from = num(req.query.from, 0) || dayStart(fileDay()), to = num(req.query.to, 0) || from + 864e5;
-  const users = req.user.role === 'admin' ? await all("SELECT id, name FROM users WHERE status = 'active' ORDER BY name COLLATE NOCASE") : [{ id: req.user.id, name: req.user.name }];
+  const users = can(req.user, 'rapor') ? await all("SELECT id, name FROM users WHERE status = 'active' ORDER BY name COLLATE NOCASE") : [{ id: req.user.id, name: req.user.name }];
   const out = [];
   for (const u of users) {
     const sc = await one("SELECT COUNT(*) n, COALESCE(SUM(delta),0) q, MIN(at) f, MAX(at) l FROM count_log WHERE user_id = ? AND kind = 'scan' AND undone = 0 AND at >= ? AND at < ?", u.id, from, to);

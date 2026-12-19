@@ -1,7 +1,7 @@
 /* Sayım: uygulama kabuğu ve okuyucu dosyaları önbellekte; API her zaman ağdan.
    Arka plan aktarımı: telefonda bekleyen okutmalar ve elden teslimler, internet gelince (uygulama kapalı olsa bile,
    destekleyen tarayıcılarda) ve gün sonunda sunucuya gönderilir. Sunucu aynı işlemi iki kez işlemez. */
-const V = 'sayim-v6';
+const V = 'sayim-v7';
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-maskable-512.png', '/vendor/zxw/zxing-reader.js', '/vendor/zxw/zxing_reader.wasm'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -37,7 +37,7 @@ async function pushPending() {
   if (p.receipts && p.receipts.length) { const r = await post('/api/receipts/batch', { receipts: p.receipts }); if (r.status >= 500) throw new Error('sunucu'); }
   for (const id of Object.keys(p.scans || {})) {
     const q = p.scans[id]; if (!q || !q.length) continue;
-    const r = await post(`/api/counts/${id}/scan-batch`, { scans: q.map(x => ({ barcode: x.barcode, qty: x.qty, cid: x.cid, name: x.name || undefined, code: x.code || undefined })) });
+    const r = await post(`/api/counts/${id}/scan-batch`, { scans: q.map(x => ({ barcode: x.barcode, qty: x.qty, cid: x.cid, name: x.name || undefined, code: x.code || undefined, zone_id: x.zone_id || undefined })) });
     if (r.status >= 500) throw new Error('sunucu');
   }
   // açık sekmelere haber ver: kendi listelerini temizlesinler

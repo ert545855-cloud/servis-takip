@@ -234,6 +234,10 @@ table.t tr:last-child td{border-bottom:0}
 .deliver-btn{background:#B4501F;border-color:#B4501F;color:#fff;font-weight:800;letter-spacing:.02em;min-height:58px}
 .deliver-btn:disabled{background:var(--surface-2);border-color:var(--line);color:var(--faint);opacity:1}
 .stk-bad{color:var(--bad);font-weight:700}
+.zbar{flex:1;height:8px;border-radius:6px;background:var(--surface-2);overflow:hidden;min-width:60px}.zbar i{display:block;height:100%;background:var(--ok,#2E7D3A)}
+.zrow.mine{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.hist .ev{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line-2)}.hist .ev:last-child{border:0}.hist .ev .q{font-weight:800;min-width:56px;text-align:right;font-variant-numeric:tabular-nums}.hist .ev .q.pos{color:var(--ok,#2E7D3A)}.hist .ev .q.neg{color:var(--bad)}
+.perm-grid{display:grid;gap:6px}.perm-grid label{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:10px}.perm-grid label small{display:block;color:var(--muted);font-size:12px}
 .receive-btn{background:#2E7D3A;border-color:#2E7D3A;color:#fff;font-weight:800;letter-spacing:.02em;min-height:58px}.receive-btn:disabled{background:var(--surface-2);border-color:var(--line);color:var(--faint)}
 .pf-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}@media (max-width:600px){.pf-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .pf-grid>div{background:var(--surface-2);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column}.pf-grid b{font-family:var(--f-display);font-size:22px;line-height:1.1}.pf-grid span{font-size:12px;font-weight:700;color:var(--muted)}.pf-grid i{font-style:normal;font-size:12px;color:var(--faint)}
@@ -436,6 +440,12 @@ const T_PRIO={dusuk:'Düşük',normal:'Normal',yuksek:'Yüksek',acil:'Acil'};
 const T_PRCLS={dusuk:'',normal:'',yuksek:'warn',acil:'bad'};
 const LOC_KIND={depo:'Depo',magaza:'Mağaza',raf:'Raf / Reyon',bolge:'Bölge',arac:'Araç',diger:'Diğer'};
 const isAdmin=()=>S.me&&S.me.role==='admin';
+/* yetkiler: sayim, sayim_yonet, teslim, malkabul, katalog, rapor, ariza */
+const can=(...ps)=>!!S.me&&(S.me.role==='admin'||ps.some(p=>(S.me.perms||[]).includes(p)));
+const PERM_INFO=[['sayim','Sayıma katılma','Okutma, miktar düzeltme'],['sayim_yonet','Sayım yönetimi','Sayım başlatma/bitirme, bölge açma ve atama, fark raporu'],['teslim','Elden teslim','Okutup stoktan düşme'],['malkabul','Mal kabul','Gelen ürünü stoğa ekleme'],['katalog','Ürün ve lokasyon','Ürün ekleme/düzenleme, Excel içe aktarma, lokasyon'],['rapor','Raporlar','Stok, ürün geçmişi, herkesin teslim/kabul listesi, performans, Excel'],['ariza','Arıza ve talep','Kayıt açma ve takip']];
+const PERM_PRESETS=[['Tam yetki',PERM_INFO.map(p=>p[0])],['Sayımcı',['sayim','ariza']],['Sayım sorumlusu',['sayim','sayim_yonet','rapor','ariza']],['Depo',['sayim','teslim','malkabul','ariza']],['Teslim / satış',['teslim','ariza']],['Raporcu',['rapor']]];
+const presetOf=ps=>{const k=[...ps].sort().join(',');const f=PERM_PRESETS.find(([,a])=>[...a].sort().join(',')===k);return f?f[0]:'Özel'};
+function noPerm(v,what){v.innerHTML=`<div class="card empty"><b>Bu bölüm için yetkiniz yok</b>${esc(what||'')} için yöneticinizden yetki isteyin.</div>`}
 const userName=id=>(S.users.find(u=>u.id===id)||{}).name||'';
 const locName=id=>(S.locations.find(l=>l.id===id)||{}).name||'';
 
@@ -654,10 +664,10 @@ function setConn(on){S.conn=on;for(const el of document.querySelectorAll('.conn'
 setInterval(()=>{if(S.conn&&Date.now()-S.lastMsg>40000)setConn(false)},10000);
 let locTimer=0;
 function onEvent(d){if(d.type==='reset'){if(!S.resetting)wipeLocal().then(()=>{localStorage.removeItem('sayim-epoch');location.reload()});return}
-  if(d.type==='count-item'||d.type==='count-item-removed'||d.type==='count'||d.type==='count-removed'){CD.onEvent(d);if(d.type==='count'||d.type==='count-removed')softRefresh(['counts','dash','locs'])}
+  if(d.type==='count-item'||d.type==='count-item-removed'||d.type==='count'||d.type==='count-removed'||d.type==='zones'){CD.onEvent(d);if(d.type==='count'||d.type==='count-removed')softRefresh(['counts','dash','locs'])}
   else if(d.type==='ticket'||d.type==='ticket-removed'){refreshTicketBadge();TD.onEvent(d);softRefresh(['tickets','dash','locs'])}
   else if(d.type==='locations'){clearTimeout(locTimer);locTimer=setTimeout(async()=>{try{S.locations=(await api('GET','/api/locations')).locations;softRefresh(['locs','counts','dash'])}catch(_){}},250)}
-  else if(d.type==='user'){const i=S.users.findIndex(u=>u.id===d.user.id);const fresh=i<0;if(i>=0)S.users[i]=d.user;else S.users.push(d.user);if(d.user.id===S.me.id){S.me=d.user;$('me-name').textContent=S.me.name}
+  else if(d.type==='user'){const i=S.users.findIndex(u=>u.id===d.user.id);const fresh=i<0;if(i>=0)S.users[i]=d.user;else S.users.push(d.user);if(d.user.id===S.me.id){const pc=(S.me.perms||[]).join()!==(d.user.perms||[]).join()||S.me.role!==d.user.role;S.me=d.user;$('me-name').textContent=S.me.name;if(pc){navRender();renderView(false);toast('Yetkileriniz güncellendi')}}
     calcPending();if(isAdmin()&&fresh&&d.user.status==='pending'){toast(`Yeni hesap başvurusu: ${d.user.name}`);beep(true)}softRefresh(['settings','dash'])}
   else if(d.type==='user-removed'){S.users=S.users.filter(u=>u.id!==d.id);calcPending();softRefresh(['settings','dash'])}
   else if(d.type==='settings'){S.appName=d.appName;$('brand-name').textContent=S.appName;document.title=S.appName}
@@ -671,9 +681,11 @@ async function refreshTicketBadge(){try{const d=await api('GET','/api/tickets?st
 
 /* ---------------- yönlendirme ---------------- */
 const NAV=[['dash','#/','Panel','home'],['counts','#/sayimlar','Sayımlar','scan'],['deliver','#/teslim','Elden Teslim','hand'],['dhist','#/teslimler','Teslim Geçmişi','user'],['receive','#/malkabul','Mal Kabul','down'],['perf','#/performans','Performans','check'],['stock','#/stok','Stok','stack'],['locs','#/lokasyonlar','Lokasyonlar','pin'],['tickets','#/kayitlar','Arıza & Talep','tool'],['products','#/urunler','Ürünler','box'],['settings','#/ayarlar','Ayarlar','gear']];
+const NAV_PERM={counts:['sayim','sayim_yonet','rapor'],deliver:['teslim'],dhist:['teslim','rapor'],receive:['malkabul'],stock:['rapor'],locs:['katalog','sayim_yonet','rapor'],tickets:['ariza'],products:['katalog','rapor','sayim'],settings:null,perf:null,dash:null};
+const navOk=k=>{const p=NAV_PERM[k];return !p||can(...p)};
 function navRender(){if(!S.me)return;const cur=S.route?S.route.view:'';const map={count:'counts',ticket:'tickets',dhist:'deliver'};const on=map[cur]||cur;
-  $('side-nav').innerHTML=NAV.map(([k,h,l,i])=>`<a href="${h}" class="${on===k?'on':''}">${ic(i)}<span>${l}</span>${k==='tickets'&&S.openTickets?`<span class="cnt">${S.openTickets}</span>`:''}${k==='settings'&&S.pending?`<span class="cnt warn">${S.pending}</span>`:''}</a>`).join('');
-  const nv=k=>NAV.find(x=>x[0]===k);const tabs=[nv('dash'),nv('counts'),nv('deliver'),nv('tickets'),['more','#/daha','Daha','more']];
+  $('side-nav').innerHTML=NAV.filter(([k])=>navOk(k)).map(([k,h,l,i])=>`<a href="${h}" class="${on===k?'on':''}">${ic(i)}<span>${l}</span>${k==='tickets'&&S.openTickets?`<span class="cnt">${S.openTickets}</span>`:''}${k==='settings'&&S.pending?`<span class="cnt warn">${S.pending}</span>`:''}</a>`).join('');
+  const nv=k=>NAV.find(x=>x[0]===k);const tabs=[nv('dash'),...['counts','deliver','tickets','receive','stock'].filter(navOk).slice(0,3).map(nv),['more','#/daha','Daha','more']];
   $('tabbar').innerHTML=tabs.map(([k,h,l,i])=>`<a href="${h}" class="${on===k||(k==='more'&&['products','settings','more','locs','stock','receive','perf'].includes(on))?'on':''}">${ic(i,22)}<span>${k==='tickets'?'Arıza/Talep':k==='deliver'?'Teslim':l}</span>${k==='tickets'&&S.openTickets?`<span class="dot">${S.openTickets}</span>`:''}${k==='more'&&S.pending?`<span class="dot">${S.pending}</span>`:''}</a>`).join('')}
 function parseRoute(){const h=location.hash.replace(/^#\/?/,'');const [a,b]=h.split('/');
   if(!a)return{view:'dash'};if(a==='sayimlar')return{view:'counts'};if(a==='sayim'&&b)return{view:'count',id:b};if(a==='lokasyonlar')return{view:'locs'};
@@ -684,6 +696,8 @@ $('back-btn').onclick=()=>history.length>1?history.back():(location.hash='#/');
 const TITLES={dash:'Panel',counts:'Sayımlar',count:'Sayım',locs:'Lokasyonlar',tickets:'Arıza & Talep',ticket:'Kayıt',products:'Ürünler',settings:'Ayarlar',more:'Daha fazla',deliver:'Elden Teslim',stock:'Stok',dhist:'Teslim geçmişi',receive:'Mal Kabul',perf:'Performans'};
 function setTitle(t){$('top-title').textContent=t;$('back-btn').hidden=!['count','ticket'].includes(S.route.view)}
 async function renderView(soft){const r=S.route;setTitle(TITLES[r.view]||S.appName);const v=$('view');
+  const gate={counts:'counts',count:'counts',deliver:'deliver',dhist:'dhist',receive:'receive',stock:'stock',locs:'locs',tickets:'tickets',ticket:'tickets',products:'products'}[r.view];
+  if(gate&&!navOk(gate))return noPerm(v,TITLES[r.view]);
   try{
     if(r.view==='dash')await viewDash(v);
     else if(r.view==='counts')await viewCounts(v);
@@ -715,24 +729,24 @@ async function viewDash(v){
     <div class="card stat"><div class="k">Açık arıza / talep</div><div class="v" style="color:${tk('ariza',act)?'var(--bad)':'inherit'}">${tk('ariza',act)} <small>/ ${tk('talep',act)} talep</small></div></div>
   </div>
   <div class="grid g4" style="margin-top:12px">
-    <button class="btn pri lg" id="q-count">${ic('scan')} Yeni sayım başlat</button>
-    <a class="btn lg" href="#/teslim">${ic('hand')} Elden teslim</a>
-    <button class="btn lg" id="q-ariza">${ic('tool')} Arıza bildir</button>
-    <button class="btn lg" id="q-talep">${ic('box')} Talep oluştur</button>
+    ${can('sayim_yonet')?`<button class="btn pri lg" id="q-count">${ic('scan')} Yeni sayım başlat</button>`:''}
+    ${can('teslim')?`<a class="btn lg" href="#/teslim">${ic('hand')} Elden teslim</a>`:''}
+    ${can('malkabul')?`<a class="btn lg" href="#/malkabul">${ic('down')} Mal kabul</a>`:''}
+    ${can('ariza')?`<button class="btn lg" id="q-ariza">${ic('tool')} Arıza bildir</button><button class="btn lg" id="q-talep">${ic('box')} Talep oluştur</button>`:''}
   </div>
   <div class="grid g2 stack" style="margin-top:6px">
     <div><div class="sec-title"><h2>Devam eden sayımlar</h2><span class="sp"></span><a href="#/sayimlar" class="small">Tümü</a></div>
       <div class="card list">${d.openCounts.length?d.openCounts.map(countRow).join(''):'<div class="empty"><b>Açık sayım yok</b>Bir lokasyon seçip sayıma başlayın.</div>'}</div>
       ${d.recentCounts.length?`<div class="sec-title"><h2>Son tamamlananlar</h2></div><div class="card list">${d.recentCounts.map(countRow).join('')}</div>`:''}</div>
-    <div><div class="sec-title"><h2>Açık arıza ve talepler</h2><span class="sp"></span><a href="#/kayitlar" class="small">Tümü</a></div>
-      <div class="card list">${d.recentTickets.length?d.recentTickets.map(ticketRow).join(''):'<div class="empty"><b>Açık kayıt yok</b>Her şey yolunda görünüyor.</div>'}</div></div>
+    ${can('ariza')?`<div><div class="sec-title"><h2>Açık arıza ve talepler</h2><span class="sp"></span><a href="#/kayitlar" class="small">Tümü</a></div>
+      <div class="card list">${d.recentTickets.length?d.recentTickets.map(ticketRow).join(''):'<div class="empty"><b>Açık kayıt yok</b>Her şey yolunda görünüyor.</div>'}</div></div>`:''}
   </div>
-  ${!S.locations.length?`<div class="card pad" style="margin-top:14px;border-color:var(--accent)"><b>Başlamak için bir lokasyon oluşturun.</b><p class="muted" style="margin:4px 0 10px">Depo, mağaza, raf gibi sayım yapılacak yerleri tanımlayın.</p><button class="btn pri" id="q-loc">${ic('plus')} Lokasyon ekle</button></div>`:''}`;
+  ${!S.locations.length&&can('katalog','sayim_yonet')?`<div class="card pad" style="margin-top:14px;border-color:var(--accent)"><b>Başlamak için bir lokasyon oluşturun.</b><p class="muted" style="margin:4px 0 10px">Depo, mağaza, raf gibi sayım yapılacak yerleri tanımlayın.</p><button class="btn pri" id="q-loc">${ic('plus')} Lokasyon ekle</button></div>`:''}`;
   bindInstall(v);
-  $('q-count').onclick=()=>newCountModal();$('q-ariza').onclick=()=>ticketForm({kind:'ariza'});$('q-talep').onclick=()=>ticketForm({kind:'talep'});
+  if($('q-count'))$('q-count').onclick=()=>newCountModal();if($('q-ariza')){$('q-ariza').onclick=()=>ticketForm({kind:'ariza'});$('q-talep').onclick=()=>ticketForm({kind:'talep'})}
   if($('q-loc'))$('q-loc').onclick=()=>locForm();
 }
-function countRow(c){return `<a class="row" href="#/sayim/${c.id}"><div class="main"><div class="ttl">#${c.no} · ${esc(c.name)}</div><div class="sub"><span>${ic('pin',14)} ${esc(c.location_name||'—')}</span><span>${fmtN(c.lines)} çeşit · ${fmtN(c.total)} adet</span><span>${c.status==='acik'?ago(c.updated_at):fmtD(c.closed_at)}</span></div></div>${c.status==='acik'?'<span class="pill acc">Devam ediyor</span>':'<span class="pill ok">Tamamlandı</span>'}</a>`}
+function countRow(c){return `<a class="row" href="#/sayim/${c.id}"><div class="main"><div class="ttl">#${c.no} · ${esc(c.name)}${c.blind?' 🙈':''}</div><div class="sub"><span>${ic('pin',14)} ${esc(c.location_name||'—')}</span><span>${fmtN(c.lines)} çeşit · ${fmtN(c.total)} adet</span><span>${c.status==='acik'?ago(c.updated_at):fmtD(c.closed_at)}</span></div></div>${c.status==='acik'?'<span class="pill acc">Devam ediyor</span>':'<span class="pill ok">Tamamlandı</span>'}</a>`}
 function ticketRow(t){return `<a class="row" href="#/kayit/${t.id}"><div class="main"><div class="ttl">${t.kind==='ariza'?'🔧':'📦'} ${esc(T_KIND[t.kind])} #${t.no} · ${esc(t.title)}</div><div class="sub">${t.location_name?`<span>${ic('pin',14)} ${esc(t.location_name)}</span>`:''}${t.product_name?`<span>${esc(t.product_name)}</span>`:''}<span>${esc(t.created_by_name||'')} · ${ago(t.created_at)}</span>${t.assigned_name?`<span>→ ${esc(t.assigned_name)}</span>`:''}${t.comments?`<span>💬 ${t.comments}</span>`:''}${t.files?`<span>📎 ${t.files}</span>`:''}</div></div><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">${t.priority!=='normal'?`<span class="pill ${T_PRCLS[t.priority]}">${T_PRIO[t.priority]}</span>`:''}<span class="pill ${T_STCLS[t.status]}">${T_STATUS[t.status]}</span></div></a>`}
 
 /* ---------------- sayımlar listesi ---------------- */
@@ -740,22 +754,25 @@ let countsFilter=LS.get('sayim-cf',{status:'acik',location:''});
 async function viewCounts(v){
   const q=new URLSearchParams();if(countsFilter.status)q.set('status',countsFilter.status);if(countsFilter.location)q.set('location',countsFilter.location);
   const d=await api('GET','/api/counts?'+q);
-  v.innerHTML=head('Sayımlar',`<button class="btn" id="c-xls">${ic('xls')} Excel</button><button class="btn pri" id="c-new">${ic('plus')} Yeni sayım</button>`)+`
+  v.innerHTML=head('Sayımlar',`${can('rapor')?`<button class="btn" id="c-xls">${ic('xls')} Excel</button>`:''}${can('sayim_yonet')?`<button class="btn pri" id="c-new">${ic('plus')} Yeni sayım</button>`:''}`)+`
   <div class="toolbar"><div class="seg" id="c-st">${[['acik','Devam eden'],['tamamlandi','Tamamlanan'],['','Tümü']].map(([k,l])=>`<button data-k="${k}" class="${countsFilter.status===k?'on':''}">${l}</button>`).join('')}</div>
   <select class="in" id="c-loc" style="width:auto;min-width:180px">${locOptions(countsFilter.location,'Tüm lokasyonlar',false)}</select></div>
   <div class="card list">${d.counts.length?d.counts.map(countRow).join(''):`<div class="empty"><b>Sayım bulunamadı</b>${countsFilter.status==='acik'?'Devam eden sayım yok. Yeni sayım başlatın.':''}</div>`}</div>`;
-  $('c-new').onclick=()=>newCountModal(countsFilter.location);$('c-xls').onclick=()=>download('/api/excel/counts');
+  if($('c-new'))$('c-new').onclick=()=>newCountModal(countsFilter.location);if($('c-xls'))$('c-xls').onclick=()=>download('/api/excel/counts');
   $('c-st').onclick=e=>{const b=e.target.closest('button');if(!b)return;countsFilter.status=b.dataset.k;LS.set('sayim-cf',countsFilter);viewCounts(v)};
   $('c-loc').onchange=e=>{countsFilter.location=e.target.value;LS.set('sayim-cf',countsFilter);viewCounts(v)};
 }
 function newCountModal(locId){
   if(!S.locations.filter(l=>l.active).length){toast('Önce bir lokasyon oluşturun');locForm(null,id=>newCountModal(id));return}
   const m=modal({title:'Yeni sayım',body:`<form class="form" id="nc-f"><label class="f">Lokasyon<div class="inrow"><select class="in" name="location_id" required>${locOptions(locId||(S.locations.find(l=>l.active&&l.id===LS.get('sayim-lastloc',''))||S.locations.find(l=>l.active)||{}).id,'Lokasyon seçin')}</select><button type="button" class="btn" id="nc-loc">${ic('plus',18)}</button></div></label>
-  <label class="f">Sayım adı<input class="in" name="name" placeholder="Boş bırakılırsa: Lokasyon + tarih"></label><label class="f">Not<input class="in" name="note" placeholder="İsteğe bağlı"></label></form>`,
+  <label class="f">Sayım adı<input class="in" name="name" placeholder="Boş bırakılırsa: Lokasyon + tarih"></label>
+  <label class="chip" style="align-self:flex-start"><input type="checkbox" name="blind" value="1"> 🙈 Kör sayım</label><span class="h" style="margin-top:-8px">Sayanlar sistemdeki stoğu göremez; sayım bitince fark raporu kendiliğinden çıkar.</span>
+  <label class="f">Bölgeler (isteğe bağlı)<input class="in" name="zones" placeholder="Örn. A1-A10 ya da Raf 1, Raf 2, Kasa önü"><span class="h">Büyük depoyu parçalara bölün; her bölgeyi bir kişiye atayabilirsiniz.</span></label>
+  <label class="f">Not<input class="in" name="note" placeholder="İsteğe bağlı"></label></form>`,
   actions:`<button class="btn" data-c>Vazgeç</button><button class="btn pri" data-ok>${ic('scan',18)} Başlat</button>`});
   m.q('[data-c]').onclick=()=>m.close();
   m.q('#nc-loc').onclick=()=>locForm(null,id=>{m.q('select').innerHTML=locOptions(id,'Lokasyon seçin')});
-  const go=async()=>{const f=Object.fromEntries(new FormData(m.q('form')));if(!f.location_id)return formErr(m,'Lokasyon seçin');try{const r=await api('POST','/api/counts',f);LS.set('sayim-lastloc',f.location_id);m.close();location.hash='#/sayim/'+r.count.id}catch(e){formErr(m,e.message)}};
+  const go=async()=>{const f=Object.fromEntries(new FormData(m.q('form')));if(!f.location_id)return formErr(m,'Lokasyon seçin');f.blind=!!f.blind;try{const r=await api('POST','/api/counts',f);LS.set('sayim-lastloc',f.location_id);m.close();location.hash='#/sayim/'+r.count.id}catch(e){formErr(m,e.message)}};
   m.q('[data-ok]').onclick=go;m.q('form').onsubmit=e=>{e.preventDefault();go()};
 }
 
@@ -772,12 +789,13 @@ const ProdCache={bar:new Map(),code:new Map(),at:0,
 const isItemCode=s=>/^[A-Za-zÇĞİÖŞÜçğıöşü]{1,3}\d{5,9}$/.test(String(s||'').trim());
 const OPT={get step(){return CD.step},askQty:LS.get('sayim-askqty',false),askNew:LS.get('sayim-asknew',true)};
 const CD={
-  id:null,count:null,items:new Map(),queue:[],step:1,filter:'',lastAt:0,pollT:0,flushing:false,v:null,lastScan:null,
+  id:null,count:null,zones:[],zone:'',items:new Map(),queue:[],step:1,filter:'',lastAt:0,pollT:0,flushing:false,v:null,lastScan:null,
   qkey(){return 'sayim-q-'+this.id},
   async open(v,id){
     this.leave();this.v=v;this.id=id;this.items=new Map();this.queue=LS.get(this.qkey(),[]);this.lastScan=null;this.step=1;this.filter='';
     v.innerHTML='<div class="empty">Yükleniyor…</div>';
-    const [d]=await Promise.all([api('GET','/api/counts/'+id),ProdCache.load()]);this.count=d.count;d.items.forEach(i=>this.items.set(i.barcode,i));this.lastAt=d.at;
+    const [d]=await Promise.all([api('GET','/api/counts/'+id),ProdCache.load()]);this.count=d.count;this.zones=d.zones||[];d.items.forEach(i=>this.items.set(i.barcode,i));this.lastAt=d.at;
+    this.zone=LS.get('sayim-zone-'+id,'');if(!this.zones.find(z=>z.id===this.zone)){const mine=this.zones.find(z=>z.user_id===S.me.id&&z.status!=='tamam');this.zone=mine?mine.id:''}
     setTitle('Sayım #'+d.count.no);this.render();this.flush();
     this.pollT=setInterval(()=>this.poll(),4000);
   },
@@ -785,24 +803,27 @@ const CD={
   isOpen(){return this.count&&this.count.status==='acik'},
   render(){const c=this.count,v=this.v,open=this.isOpen();
     v.innerHTML=`<div class="count-head"><div class="info"><div class="small muted"><a href="#/sayimlar">Sayımlar</a> / #${c.no}</div><h1>${esc(c.name)}</h1>
-      <div class="sub muted small" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px"><span>${ic('pin',14)} ${esc(c.location_name||'—')}</span><span>Başlatan: ${esc(c.created_by_name||'')}</span><span>${fmtT(c.created_at)}</span>${open?'<span class="pill acc">Devam ediyor</span>':`<span class="pill ok">Tamamlandı · ${fmtT(c.closed_at)}</span>`}<span class="conn${S.conn?' on':''}"><i></i>${S.conn?'Canlı':''}</span></div></div>
+      <div class="sub muted small" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px"><span>${ic('pin',14)} ${esc(c.location_name||'—')}</span><span>Başlatan: ${esc(c.created_by_name||'')}</span><span>${fmtT(c.created_at)}</span>${c.blind?'<span class="pill" title="Sayanlar sistem stoğunu görmez">🙈 Kör sayım</span>':''}${open?'<span class="pill acc">Devam ediyor</span>':`<span class="pill ok">Tamamlandı · ${fmtT(c.closed_at)}</span>`}<span class="conn${S.conn?' on':''}"><i></i>${S.conn?'Canlı':''}</span></div></div>
       <div class="tot"><div class="card"><b id="t-lines">0</b><span>Çeşit</span></div><div class="card"><b id="t-total">0</b><span>Toplam</span></div><div class="card" hidden><b id="t-amount" style="font-size:18px">0</b><span>Tutar</span></div></div></div>
       ${open?`<div class="card pad scan-start">
+        <div id="zone-pick"></div>
         <button class="btn pri lg" id="fs-open" style="width:100%">${ic('cam',22)} Kamerayla okut</button>
         <form class="inrow" id="man-f" style="margin-top:10px"><input class="in mono" id="man-in" placeholder="Barkod / madde kodu yaz ya da tabancayla okut" autocomplete="off" autocapitalize="characters" enterkeyhint="done"><button class="btn pri" title="Ekle">${ic('plus',18)}</button></form>
         <div class="optrow" id="opts"></div>
         <div class="last" id="last"><span class="muted small">Okutulan son ürün burada görünür.</span></div>
         <div style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap"><button class="btn sm" id="undo">${ic('undo',16)} Son okutmamı geri al</button><span style="flex:1"></span><span class="pending" id="pending"></span></div>
       </div>`:''}
-      <div class="toolbar ctb" style="margin-top:12px"><button class="btn" id="cd-xls">${ic('xls',18)} Excel<span class="lbl-l"> indir</span></button><button class="btn" id="cd-var">⚖️ Fark<span class="lbl-l"> raporu</span></button><button class="btn" id="cd-mail">${ic('mail',18)} E-posta<span class="lbl-l">yla gönder</span></button>
-      ${open?`<button class="btn" id="cd-edit">${ic('edit',18)} Düzenle</button><span style="flex:1"></span><button class="btn pri" id="cd-close">${ic('check',18)} Sayımı bitir</button>`:`${isAdmin()?`<button class="btn" id="cd-reopen">Yeniden aç</button><button class="btn bad" id="cd-del">${ic('trash',18)} Sil</button>`:''}`}</div>
+      <div class="toolbar ctb" style="margin-top:12px">${can('rapor','sayim_yonet')?`<button class="btn" id="cd-xls">${ic('xls',18)} Excel<span class="lbl-l"> indir</span></button>${c.blind&&open&&!isAdmin()?'':`<button class="btn" id="cd-var">⚖️ Fark<span class="lbl-l"> raporu</span></button>`}<button class="btn" id="cd-mail">${ic('mail',18)} E-posta<span class="lbl-l">yla gönder</span></button>`:''}
+      ${open?`${can('sayim_yonet')?`<button class="btn" id="cd-edit">${ic('edit',18)} Düzenle</button>`:''}<span style="flex:1"></span>${can('sayim_yonet')||c.created_by===S.me.id?`<button class="btn pri" id="cd-close">${ic('check',18)} Sayımı bitir</button>`:''}`:`${isAdmin()?`<button class="btn" id="cd-reopen">Yeniden aç</button><button class="btn bad" id="cd-del">${ic('trash',18)} Sil</button>`:''}`}</div>
+      <div id="zones-card"></div>
       <div class="card"><div style="padding:10px 12px;border-bottom:1px solid var(--line-2);display:flex;gap:8px;align-items:center"><input class="in" id="it-q" placeholder="Listede ara: ürün adı, barkod, madde kodu" value="${esc(this.filter)}"><select class="in" id="it-sort" style="width:auto"><option value="recent">Son okutulan</option><option value="name">Ada göre</option><option value="qty">Miktara göre</option></select></div>
         <div class="list items" id="items"></div></div>`;
-    $('cd-xls').onclick=()=>download('/api/counts/'+c.id+'/excel');
-    $('cd-mail').onclick=()=>this.mail();
-    $('cd-var').onclick=()=>varianceModal(c.id);
+    if($('cd-xls'))$('cd-xls').onclick=()=>download('/api/counts/'+c.id+'/excel');
+    if($('cd-mail'))$('cd-mail').onclick=()=>this.mail();
+    if($('cd-var'))$('cd-var').onclick=()=>varianceModal(c.id);
+    this.renderZones();
     if(open){
-      $('cd-close').onclick=()=>this.close();$('cd-edit').onclick=()=>this.edit();
+      if($('cd-close'))$('cd-close').onclick=()=>this.close();if($('cd-edit'))$('cd-edit').onclick=()=>this.edit();
       $('fs-open').onclick=()=>FS.open();
       $('man-f').onsubmit=e=>{e.preventDefault();const val=$('man-in').value.trim();if(!val)return;$('man-in').value='';this.onCode(val,'manual')};
       $('undo').onclick=()=>this.undo();
@@ -834,9 +855,10 @@ const CD={
     if(a==='m'){if(!it)return toast('Satır henüz kaydedilmedi');if(it.qty<=0)return;return this.setQty(it,Math.max(0,it.qty-1))}
     if(a==='q'){if(!it)return toast('Satır henüz kaydedilmedi');return this.qtyModal(it)}
     if(a==='x'&&it)this.itemMenu(it)},
-  itemMenu(it){const m=modal({title:it.name||'Tanımsız ürün',body:`<p class="mono muted" style="margin:0 0 12px">${esc(it.barcode)}${it.code?' · '+esc(it.code):''}</p><div class="form"><button class="btn" data-a="q">${ic('edit',18)} Miktarı düzelt (${fmtN(it.qty)})</button><button class="btn" data-a="n">${ic('box',18)} Madde kodu ve adı ${it.name?'düzelt':'gir'}</button><button class="btn" data-a="t">${ic('tool',18)} Bu ürün için arıza / talep aç</button><button class="btn bad" data-a="d">${ic('trash',18)} Satırı sil</button></div>`});
+  itemMenu(it){const m=modal({title:it.name||'Tanımsız ürün',body:`<p class="mono muted" style="margin:0 0 12px">${esc(it.barcode)}${it.code?' · '+esc(it.code):''}</p><div class="form"><button class="btn" data-a="q">${ic('edit',18)} Miktarı düzelt (${fmtN(it.qty)})</button><button class="btn" data-a="n">${ic('box',18)} Madde kodu ve adı ${it.name?'düzelt':'gir'}</button>${can('rapor')?`<button class="btn" data-a="h">🕘 Ürün geçmişi</button>`:''}${can('ariza')?`<button class="btn" data-a="t">${ic('tool',18)} Bu ürün için arıza / talep aç</button>`:''}<button class="btn bad" data-a="d">${ic('trash',18)} Satırı sil</button></div>`});
     m.q('[data-a=q]').onclick=()=>{m.close();this.qtyModal(it)};m.q('[data-a=n]').onclick=()=>{m.close();productModal(it.barcode,{edit:true})};
-    m.q('[data-a=t]').onclick=()=>{m.close();ticketForm({kind:'ariza',barcode:it.barcode,product_name:it.name,location_id:this.count.location_id})};
+    if(m.q('[data-a=h]'))m.q('[data-a=h]').onclick=()=>{m.close();historyModal(it.barcode)};
+    if(m.q('[data-a=t]'))m.q('[data-a=t]').onclick=()=>{m.close();ticketForm({kind:'ariza',barcode:it.barcode,product_name:it.name,location_id:this.count.location_id})};
     m.q('[data-a=d]').onclick=async()=>{m.close();if(!await confirmBox('Satır silinsin mi?',`${esc(it.name||it.barcode)} · ${fmtN(it.qty)} adet sayımdan çıkarılacak.`,'Sil',true))return;try{await api('DELETE',`/api/counts/${this.id}/items/${it.id}`);this.items.delete(it.barcode);this.renderItems();toast('Satır silindi')}catch(e){fail(e)}}},
   qtyModal(it){const m=modal({title:'Miktarı düzelt',body:`<p style="margin:0 0 10px"><b>${esc(it.name||'Tanımsız ürün')}</b><br><span class="mono muted">${esc(it.barcode)}</span></p><form id="qf"><label class="f">Sayılan miktar<input class="in big-in" type="number" inputmode="decimal" step="any" min="0" value="${it.qty}" autofocus></label></form>`,actions:`<button class="btn" data-c>Vazgeç</button><button class="btn pri" data-ok>Kaydet</button>`});
     const inp=m.q('input');setTimeout(()=>inp.select(),60);const go=()=>{const q=Number(String(inp.value).replace(',','.'));if(!Number.isFinite(q)||q<0)return formErr(m,'Geçerli bir miktar girin');m.close();this.setQty(it,q)};
@@ -855,7 +877,7 @@ const CD={
     const inp=m.q('input');setTimeout(()=>inp.select(),60);const go=()=>{const q=Number(String(inp.value).replace(',','.'));if(!q)return formErr(m,'Miktar girin');m.close();this.add(code,q)};
     m.q('[data-c]').onclick=()=>m.close();m.q('[data-ok]').onclick=go;m.q('form').onsubmit=e=>{e.preventDefault();go()}},
   add(code,qty,extra){
-    const q={cid:rid(),barcode:code,qty:Number(qty)||1,at:Date.now(),...(extra||{})};this.queue.push(q);LS.set(this.qkey(),this.queue);
+    const q={cid:rid(),barcode:code,qty:Number(qty)||1,at:Date.now(),...(this.zone?{zone_id:this.zone}:{}),...(extra||{})};this.queue.push(q);LS.set(this.qkey(),this.queue);
     beep(true);
     const it=this.view().find(i=>i.barcode===code);const pc=ProdCache.get(code)||{};
     this.lastScan={barcode:code,qty:q.qty,total:it?it.qty:q.qty,name:(it&&it.name)||pc.name||'',code:(it&&it.code)||pc.code||'',pending:true};
@@ -866,7 +888,7 @@ const CD={
     el.className='last '+(l.name?'ok':'unk');el.innerHTML=this.lastHtml();const b=el.querySelector('[data-lname]');if(b)b.onclick=()=>{if(FS.on)FS.newProduct(l.barcode,true);else productModal(l.barcode,{edit:true})}}},
   renderPending(){const t=this.queue.length?`${this.queue.length} okutma gönderilmeyi bekliyor`:'';for(const el of [$('pending'),$('fs-pending')])if(el)el.textContent=t},
   async flush(){if(this.flushing||!this.queue.length||!this.id||!this.isOpen())return;this.flushing=true;const id=this.id;
-    try{while(this.queue.length&&this.id===id){const batch=this.queue.slice(0,50);const body=q=>({barcode:q.barcode,qty:q.qty,cid:q.cid,name:q.name||undefined,code:q.code||undefined});
+    try{while(this.queue.length&&this.id===id){const batch=this.queue.slice(0,50);const body=q=>({barcode:q.barcode,qty:q.qty,cid:q.cid,name:q.name||undefined,code:q.code||undefined,zone_id:q.zone_id||undefined});
         let r;if(batch.length===1){const q=batch[0];const x=await api('POST',`/api/counts/${id}/scan`,body(q));r={results:[{cid:q.cid,ok:true,item:x.item,product:x.product}]}}
         else r=await api('POST',`/api/counts/${id}/scan-batch`,{scans:batch.map(body)});
         if(this.id!==id)break;
@@ -883,10 +905,12 @@ const CD={
   async poll(){if(!this.id||document.hidden)return;if(S.conn&&Date.now()-S.lastMsg<30000&&Date.now()-(this.lastFull||0)<30000)return;
     try{const d=await api('GET',`/api/counts/${this.id}/changes?since=${this.lastAt}`);this.lastFull=Date.now();this.lastAt=d.at;const ids=new Set(d.ids);
       for(const[bc,i]of this.items)if(!ids.has(i.id))this.items.delete(bc);d.items.forEach(i=>this.items.set(i.barcode,i));
+      if(d.zones){this.zones=d.zones;this.renderZones()}
       if(d.count.status!==this.count.status){this.count=d.count;FS.close();this.render();return}this.count=d.count;this.renderItems()}catch(_){}
     this.flush()},
   onEvent(d){if(!this.id)return;
-    if(d.type==='count-item'&&d.countId===this.id){const old=this.items.get(d.item.barcode);if(!old||d.item.updated_at>=old.updated_at)this.items.set(d.item.barcode,d.item);this.renderItems();if(d.by!==S.me.id)this.flashRow(d.item.barcode)}
+    if(d.type==='count-item'&&d.countId===this.id){const old=this.items.get(d.item.barcode);if(!old||d.item.updated_at>=old.updated_at)this.items.set(d.item.barcode,d.item);this.renderItems();if(d.by!==S.me.id)this.flashRow(d.item.barcode);if(this.zones.length)this.zoneRefresh()}
+    else if(d.type==='zones'&&d.countId===this.id){this.zones=d.zones;this.renderZones()}
     else if(d.type==='count-item-removed'&&d.countId===this.id){for(const[bc,i]of this.items)if(i.id===d.itemId)this.items.delete(bc);this.renderItems()}
     else if(d.type==='count'&&d.count.id===this.id){const ch=d.count.status!==this.count.status;this.count=d.count;if(ch){FS.close();this.render();toast(d.count.status==='acik'?'Sayım yeniden açıldı':'Sayım tamamlandı')}}
     else if(d.type==='count-removed'&&d.countId===this.id){toast('Bu sayım silindi',true);location.hash='#/sayimlar'}},
@@ -895,8 +919,36 @@ const CD={
     m.q('[data-c]').onclick=()=>m.close();m.q('[data-ok]').onclick=async()=>{try{const r=await api('PATCH','/api/counts/'+c.id,Object.fromEntries(new FormData(m.q('form'))));this.count=r.count;m.close();this.render()}catch(e){formErr(m,e.message)}}},
   async close(){if(this.queue.length){toast('Önce bekleyen okutmaların gönderilmesini bekleyin',true);this.flush();return}
     const all=this.view().filter(i=>i.qty);const unk=all.filter(i=>!i.name).length;
-    if(!await confirmBox('Sayım bitirilsin mi?',`<b>${fmtN(all.length)}</b> çeşit, toplam <b>${fmtN(all.reduce((a,i)=>a+i.qty,0))}</b> adet.${unk?`<br><span style="color:var(--warn)">${unk} ürünün adı tanımsız.</span>`:''}<br><span class="muted small">Bitirilen sayım değiştirilemez (yönetici yeniden açabilir).${S.mail.enabled?' Rapor, bildirim adreslerine Excel ekiyle gönderilir.':''}</span>`,'Sayımı bitir'))return;
-    try{const r=await api('POST','/api/counts/'+this.id+'/close');FS.close();this.count=r.count;this.render();toast(r.mail&&r.mail.ok?'Sayım tamamlandı, rapor e-postayla gönderildi':'Sayım tamamlandı')}catch(e){fail(e)}},
+    const zo=this.zones.filter(z=>z.status!=='tamam');
+    if(!await confirmBox('Sayım bitirilsin mi?',`<b>${fmtN(all.length)}</b> çeşit, toplam <b>${fmtN(all.reduce((a,i)=>a+i.qty,0))}</b> adet.${zo.length?`<br><span style="color:var(--warn)">${zo.length} bölge henüz bitmedi: ${esc(zo.slice(0,6).map(z=>z.name).join(', '))}${zo.length>6?'…':''}</span>`:''}${this.count.blind?'<br>Kör sayım: sistem stoğuyla karşılaştırılıp fark raporu çıkarılacak.':''}${unk?`<br><span style="color:var(--warn)">${unk} ürünün adı tanımsız.</span>`:''}<br><span class="muted small">Bitirilen sayım değiştirilemez (yönetici yeniden açabilir).${S.mail.enabled?' Rapor, bildirim adreslerine Excel ekiyle gönderilir.':''}</span>`,'Sayımı bitir'))return;
+    try{const r=await api('POST','/api/counts/'+this.id+'/close');FS.close();this.count=r.count;this.render();toast(r.mail&&r.mail.ok?'Sayım tamamlandı, rapor e-postayla gönderildi':'Sayım tamamlandı');
+      if(r.variance&&can('rapor','sayim_yonet'))varianceModal(this.id)}catch(e){fail(e)}},
+  /* ---- bölgeler ---- */
+  zoneRefresh(){clearTimeout(this.zt);this.zt=setTimeout(async()=>{try{const d=await api('GET',`/api/counts/${this.id}/zones`,undefined,{noCache:true});this.zones=d.zones;this.renderZones()}catch(_){}},800)},
+  setZone(id){this.zone=id;LS.set('sayim-zone-'+this.id,id);this.renderZones();FS.renderTop()},
+  zoneName(){const z=this.zones.find(z=>z.id===this.zone);return z?z.name:''},
+  renderZones(){const open=this.isOpen(),mgr=can('sayim_yonet');const zs=this.zones;
+    const pick=$('zone-pick');if(pick){pick.innerHTML=zs.length&&open?`<label class="f" style="margin-bottom:10px">Okuttuğum bölge<select class="in" id="zp-sel"><option value="">Bölge seçilmedi</option>${zs.map(z=>`<option value="${z.id}"${z.id===this.zone?' selected':''}${z.status==='tamam'&&z.id!==this.zone?' disabled':''}>${esc(z.name)}${z.user_name?' · '+esc(z.user_name):''}${z.status==='tamam'?' ✓':''}</option>`).join('')}</select></label>`:'';
+      const sel=$('zp-sel');if(sel)sel.onchange=e=>this.setZone(e.target.value)}
+    const el=$('zones-card');if(!el)return;if(!zs.length&&!(mgr&&open)){el.innerHTML='';return}
+    const done=zs.filter(z=>z.status==='tamam').length;const pct=zs.length?Math.round(done*100/zs.length):0;
+    const canDone=z=>open&&(mgr||z.user_id===S.me.id||(!z.user_id&&can('sayim')));
+    el.innerHTML=`<div class="card" style="margin-bottom:12px"><div style="padding:10px 12px;display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line-2)"><b>Bölgeler</b>${zs.length?`<span class="small muted">${done}/${zs.length} bitti</span><div class="zbar"><i style="width:${pct}%"></i></div>`:'<span class="small muted" style="flex:1">Büyük alanı parçalara bölüp kişilere atayın.</span>'}${mgr&&open?`<button class="btn sm" id="z-add">${ic('plus',16)} Bölge ekle</button>`:''}</div>
+      ${zs.length?`<div class="list">${zs.map(z=>`<div class="row zrow${z.id===this.zone?' mine':''}" data-z="${z.id}"><div class="main"><div class="ttl">${esc(z.name)} ${z.status==='tamam'?'<span class="pill ok">Bitti</span>':z.qty?'<span class="pill acc">Sayılıyor</span>':'<span class="pill">Başlamadı</span>'}</div>
+        <div class="sub"><span>${z.user_name?'👤 '+esc(z.user_name):'<span class="muted">Atanmadı</span>'}</span><span>${fmtN(z.lines)} çeşit · ${fmtN(z.qty)} adet</span>${z.last_at?`<span>${ago(z.last_at)}</span>`:''}</div></div>
+        <div style="display:flex;gap:6px;align-items:center">${open&&z.status!=='tamam'&&z.id!==this.zone&&can('sayim')?`<button class="btn sm" data-za="pick">Burayı sayıyorum</button>`:''}${canDone(z)?`<button class="btn sm${z.status==='tamam'?'':' pri'}" data-za="done">${z.status==='tamam'?'Yeniden aç':'Bitti'}</button>`:''}${mgr&&open?`<button class="icon-btn" data-za="edit" aria-label="Düzenle">${ic('edit',16)}</button>`:''}</div></div>`).join('')}</div>`:''}</div>`;
+    const add=$('z-add');if(add)add.onclick=()=>this.zoneAdd();
+    el.querySelectorAll('[data-za]').forEach(b=>b.onclick=async()=>{const z=zs.find(x=>x.id===b.closest('[data-z]').dataset.z);const a=b.dataset.za;
+      if(a==='pick')return this.setZone(z.id);
+      if(a==='edit')return this.zoneEdit(z);
+      if(a==='done'){try{const r=await api('PATCH',`/api/counts/${this.id}/zones/${z.id}`,{status:z.status==='tamam'?'acik':'tamam'});this.zones=r.zones;if(z.status!=='tamam'&&this.zone===z.id)this.setZone('');else this.renderZones();toast(z.status==='tamam'?'Bölge yeniden açıldı':`${z.name} bitti ✓`)}catch(e){fail(e)}}})},
+  userOpts(sel){return `<option value="">Atanmadı</option>`+S.users.filter(u=>u.status==='active'&&(u.perms||[]).includes('sayim')).map(u=>`<option value="${u.id}"${u.id===sel?' selected':''}>${esc(u.name)}</option>`).join('')},
+  zoneAdd(){const m=modal({title:'Bölge ekle',body:`<form class="form"><label class="f">Bölgeler<input class="in" name="names" placeholder="A1-A10 ya da Raf 1, Raf 2, Kasa önü" autofocus><span class="h">Aralık yazabilirsiniz: “A1-A10” on bölge açar.</span></label><label class="f">Sorumlu<select class="in" name="user_id">${this.userOpts('')}</select></label></form>`,actions:`<button class="btn" data-c>Vazgeç</button><button class="btn pri" data-ok>Ekle</button>`});
+    m.q('[data-c]').onclick=()=>m.close();const go=async()=>{try{const r=await api('POST',`/api/counts/${this.id}/zones`,Object.fromEntries(new FormData(m.q('form'))));this.zones=r.zones;this.renderZones();m.close()}catch(e){formErr(m,e.message)}};m.q('[data-ok]').onclick=go;m.q('form').onsubmit=e=>{e.preventDefault();go()}},
+  zoneEdit(z){const m=modal({title:'Bölge: '+z.name,body:`<form class="form"><label class="f">Ad<input class="in" name="name" value="${esc(z.name)}"></label><label class="f">Sorumlu<select class="in" name="user_id">${this.userOpts(z.user_id)}</select></label></form>`,actions:`<button class="btn bad" data-del>${ic('trash',16)} Sil</button><span style="flex:1"></span><button class="btn" data-c>Vazgeç</button><button class="btn pri" data-ok>Kaydet</button>`});
+    m.q('[data-c]').onclick=()=>m.close();
+    m.q('[data-ok]').onclick=async()=>{try{const r=await api('PATCH',`/api/counts/${this.id}/zones/${z.id}`,Object.fromEntries(new FormData(m.q('form'))));this.zones=r.zones;this.renderZones();m.close()}catch(e){formErr(m,e.message)}};
+    m.q('[data-del]').onclick=async()=>{m.close();if(!await confirmBox('Bölge silinsin mi?',`${esc(z.name)} silinir; okutulan ürünler sayımda kalır, yalnızca bölge bilgisi kalkar.`,'Sil',true))return;try{const r=await api('DELETE',`/api/counts/${this.id}/zones/${z.id}`);this.zones=r.zones;if(this.zone===z.id)this.setZone('');else this.renderZones()}catch(e){fail(e)}}},
   mail(){const m=modal({title:'Sayım raporunu gönder',body:`<form class="form"><label class="f">Alıcılar<input class="in" name="to" placeholder="ornek@firma.com, ikinci@firma.com"><span class="h">Boş bırakırsanız Ayarlar’daki bildirim adreslerine gider.</span></label><p class="small muted" style="margin:0">E-postada özet ve tüm satırları içeren Excel dosyası olur.</p></form>`,actions:`<button class="btn" data-c>Vazgeç</button><button class="btn pri" data-ok>${ic('mail',18)} Gönder</button>`});
     if(!S.mail.enabled)formErr(m,'Sunucuda e-posta ayarı yapılmamış. Yönetici Ayarlar → E-posta bölümüne bakmalı.');
     m.q('[data-c]').onclick=()=>m.close();const b=m.q('[data-ok]');b.onclick=async()=>{b.disabled=true;try{const r=await api('POST','/api/counts/'+this.id+'/mail',Object.fromEntries(new FormData(m.q('form'))));m.close();toast('Gönderildi: '+r.to.join(', '))}catch(e){b.disabled=false;formErr(m,e.message)}}},
@@ -949,7 +1001,7 @@ const FS={on:false,el:null,sc:null,mode:'scan',bar:'',wake:null,
   async lock(){try{if('wakeLock' in navigator&&!this.wake){this.wake=await navigator.wakeLock.request('screen');this.wake.addEventListener('release',()=>{this.wake=null})}}catch(_){}},
   unlock(){try{if(this.wake)this.wake.release()}catch(_){}this.wake=null},
   msg(t,bad){const m=$('fs-msg');if(!m)return;m.textContent=t||'';m.hidden=!t;m.classList.toggle('bad',!!bad)},
-  renderTop(){const el=$('fs-tot');if(!el)return;const t=CD.totals();el.textContent=`${fmtN(t.lines)} çeşit · ${fmtN(t.total)} adet`},
+  renderTop(){const el=$('fs-tot');if(!el)return;const t=CD.totals();const z=CD.zoneName();el.textContent=`${z?'📍 '+z+' · ':''}${fmtN(t.lines)} çeşit · ${fmtN(t.total)} adet`},
   panel(){const p=$('fs-panel');if(!p)return;const cam=$('fs-cam');cam.classList.toggle('lbl',this.mode==='new');
     if(this.mode==='scan'){
       p.innerHTML=`<div class="last" id="fs-last"></div><div class="optrow" id="fs-opts"></div>
@@ -1133,7 +1185,7 @@ const OFF={
         for(const x of r.results){done.add(x.cid);if(x.ok)sent++;else toast('Mal kabul aktarılamadı: '+x.error,true)}this.rq=this.rq.filter(d=>!done.has(d.cid));this.saveDq();softRefresh(['receive','stock','dash'])}
       for(const k of this.scanKeys()){const id=k.slice(8);if(CD.id===id){await CD.flush();continue}
         const q=LS.get(k,[]);if(!q.length){localStorage.removeItem(k);continue}
-        try{const r=await api('POST',`/api/counts/${id}/scan-batch`,{scans:q.slice(0,500).map(x=>({barcode:x.barcode,qty:x.qty,cid:x.cid,name:x.name||undefined,code:x.code||undefined}))});
+        try{const r=await api('POST',`/api/counts/${id}/scan-batch`,{scans:q.slice(0,500).map(x=>({barcode:x.barcode,qty:x.qty,cid:x.cid,name:x.name||undefined,code:x.code||undefined,zone_id:x.zone_id||undefined}))});
           const done=new Set(r.results.map(x=>x.cid));const rest=LS.get(k,[]).filter(x=>!done.has(x.cid));sent+=done.size;if(rest.length)LS.set(k,rest);else localStorage.removeItem(k)}
         catch(e){if(e.status===409||e.status===404){localStorage.removeItem(k)}else throw e}}
       if(sent&&reason)toast(`${reason}: ${sent} işlem sunucuya aktarıldı`);
@@ -1272,11 +1324,11 @@ async function viewStock(v){const act=S.locations.filter(l=>l.active);if(!stockL
   <div id="st-info"></div><div class="card" id="st-list"><div class="empty small">Yükleniyor…</div></div>`;
   if(!stockLoc){$('st-list').innerHTML='<div class="empty"><b>Lokasyon yok</b>Önce lokasyon ve sayım oluşturun.</div>';return}
   let d;try{d=await api('GET','/api/stock?location='+stockLoc)}catch(e){$('st-list').innerHTML=`<div class="empty">${esc(e.message)}</div>`;return}
-  $('st-info').innerHTML=d.all?`<p class="small muted" style="margin:-4px 0 10px">Tüm lokasyonların toplamı. Her lokasyonda stok = son tamamlanan sayım + sonraki mal kabuller − sonraki elden teslimler.</p>`:d.base?`<p class="small muted" style="margin:-4px 0 10px">Stok = son tamamlanan sayım (<a href="#/sayim/${d.base.id}">#${d.base.no}</a> · ${fmtT(d.base.closed_at)}) + sonraki mal kabuller − sonraki elden teslimler.${d._offline?' <b>Çevrimdışı: son bilinen stok gösteriliyor.</b>':''}</p>`:`<div class="note warn" style="margin:0 0 10px">Bu lokasyonda tamamlanmış sayım yok. Stok, ilk sayım bitince oluşur; şimdilik yalnızca mal kabuller (artı) ve teslimler (eksi) görünür.</div>`;
+  $('st-info').innerHTML=d.all?`<p class="small muted" style="margin:-4px 0 10px">${d.hidden?'<b>🙈 Kör sayımı süren '+d.hidden+' lokasyon gizlendi.</b> ':''}Ürüne dokunursanız geçmişi açılır. Tüm lokasyonların toplamı. Her lokasyonda stok = son tamamlanan sayım + sonraki mal kabuller − sonraki elden teslimler.</p>`:d.base?`<p class="small muted" style="margin:-4px 0 10px">Stok = son tamamlanan sayım (<a href="#/sayim/${d.base.id}">#${d.base.no}</a> · ${fmtT(d.base.closed_at)}) + sonraki mal kabuller − sonraki elden teslimler.${d._offline?' <b>Çevrimdışı: son bilinen stok gösteriliyor.</b>':''}</p>`:`<div class="note warn" style="margin:0 0 10px">Bu lokasyonda tamamlanmış sayım yok. Stok, ilk sayım bitince oluşur; şimdilik yalnızca mal kabuller (artı) ve teslimler (eksi) görünür.</div>`;
   const draw=()=>{const f=stockQ.trim().toLocaleLowerCase('tr-TR');const rows=d.rows.filter(r=>!f||(r.name||'').toLocaleLowerCase('tr-TR').includes(f)||r.barcode.includes(f)||(r.code||'').toLocaleLowerCase('tr-TR').includes(f));
     const tot=rows.reduce((a,r)=>a+r.qty,0),totTL=rows.reduce((a,r)=>a+(r.price!=null?r.qty*r.price:0),0);
-    $('st-list').innerHTML=rows.length?`<div class="list">${rows.map(r=>`<div class="row"><div class="main"><div class="ttl">${r.code?`<span class="code-chip">${esc(r.code)}</span> `:''}${r.name?esc(r.name):'<span style="color:var(--warn)">Tanımsız ürün</span>'}</div><div class="sub"><span class="mono">${esc(r.barcode)}</span><span>Sayım: ${fmtN(r.counted)}</span>${r.inn?`<span style="color:var(--ok)">Mal kabul: +${fmtN(r.inn)}</span>`:''}${r.out?`<span>Teslim: −${fmtN(r.out)}</span>`:''}${r.price!=null?`<span>${fmtTL(r.price)} · ${fmtTL(Math.round(r.qty*r.price))}</span>`:''}</div>${r.locs&&r.locs.length>1?`<div class="sub">${r.locs.map(x=>`<span${x.qty<0?' class="stk-bad"':''}>${esc(x.name)}: ${fmtN(x.qty)}</span>`).join('')}</div>`:''}</div><div class="stk-q${r.qty<0?' neg':''}"><b>${fmtN(r.qty)}</b><span>mevcut</span></div></div>`).join('')}</div><div class="pg small muted">${fmtN(rows.length)} ürün · toplam ${fmtN(tot)} adet${totTL?' · <b>'+fmtTL(Math.round(totTL))+'</b>':''}</div>`:'<div class="empty">Kayıt yok.</div>'};
-  draw();
+    $('st-list').innerHTML=rows.length?`<div class="list">${rows.map(r=>`<div class="row" data-h="${esc(r.barcode)}" style="cursor:pointer"><div class="main"><div class="ttl">${r.code?`<span class="code-chip">${esc(r.code)}</span> `:''}${r.name?esc(r.name):'<span style="color:var(--warn)">Tanımsız ürün</span>'}</div><div class="sub"><span class="mono">${esc(r.barcode)}</span><span>Sayım: ${fmtN(r.counted)}</span>${r.inn?`<span style="color:var(--ok)">Mal kabul: +${fmtN(r.inn)}</span>`:''}${r.out?`<span>Teslim: −${fmtN(r.out)}</span>`:''}${r.price!=null?`<span>${fmtTL(r.price)} · ${fmtTL(Math.round(r.qty*r.price))}</span>`:''}</div>${r.locs&&r.locs.length>1?`<div class="sub">${r.locs.map(x=>`<span${x.qty<0?' class="stk-bad"':''}>${esc(x.name)}: ${fmtN(x.qty)}</span>`).join('')}</div>`:''}</div><div class="stk-q${r.qty<0?' neg':''}"><b>${fmtN(r.qty)}</b><span>mevcut</span></div></div>`).join('')}</div><div class="pg small muted">${fmtN(rows.length)} ürün · toplam ${fmtN(tot)} adet${totTL?' · <b>'+fmtTL(Math.round(totTL))+'</b>':''}</div>`:'<div class="empty">Kayıt yok.</div>'};
+  draw();$('st-list').onclick=e=>{const r=e.target.closest('[data-h]');if(r)historyModal(r.dataset.h)};
   $('st-loc').onchange=e=>{stockLoc=e.target.value;viewStock(v)};let tm=0;$('st-q').oninput=e=>{stockQ=e.target.value;clearTimeout(tm);tm=setTimeout(draw,150)};
   $('st-xls').onclick=()=>download('/api/excel/stock'+(stockLoc==='all'?'':'?location='+stockLoc))}
 
@@ -1389,6 +1441,18 @@ function resetCard(v){const el=document.createElement('div');v.appendChild(el);
       try{const r=await api('POST','/api/admin/reset',{confirm:inp.value});await wipeLocal();localStorage.removeItem('sayim-epoch');m.close();
         alert('Veriler sıfırlandı. Yedek: '+r.backup);location.hash='#/';location.reload()}
       catch(e){S.resetting=false;ok.disabled=false;ok.textContent='Sıfırla';m.q('#rs-err').textContent=e.message}}}}
+/* ürün geçmişi: tüm hareketler */
+async function historyModal(code){const m=modal({title:'Ürün geçmişi',wide:true,body:'<div class="empty small">Yükleniyor…</div>'});
+  let d;try{d=await api('GET','/api/products/history/'+encodeURIComponent(code),undefined,{noCache:true})}catch(e){m.q('.mb').innerHTML=`<div class="empty">${esc(e.message)}</div>`;return}
+  const p=d.product||{};const T={scan:['📷','Sayımda okutuldu'],edit:['✏️','Sayımda düzeltildi'],remove:['🗑️','Sayımdan silindi'],close:['✅','Sayım tamamlandı (sayılan)'],deliver:['🤝','Elden teslim'],receive:['📦','Mal kabul']};
+  m.q('h3').textContent=p.name||'Tanımsız ürün';
+  m.q('.mb').innerHTML=`<p class="small muted" style="margin:0 0 10px"><span class="mono">${esc(d.barcode)}</span>${p.code?' · <span class="code-chip">'+esc(p.code)+'</span>':''}${p.price!=null?' · '+fmtTL(p.price):''}</p>
+    <div class="grid g4" style="margin-bottom:12px"><div class="card stat"><div class="k">Mevcut stok</div><div class="v" style="color:${d.total<0?'var(--bad)':'inherit'}">${fmtN(d.total)}</div></div>${d.stock.map(s=>`<div class="card stat"><div class="k">${esc(s.location_name)}</div><div class="v" style="font-size:22px">${s.qty==null?'🙈':fmtN(s.qty)}</div></div>`).join('')}</div>
+    <div class="seg" id="h-f" style="margin-bottom:8px">${[['','Tümü'],['count','Sayım'],['deliver','Teslim'],['receive','Mal kabul']].map(([k,l])=>`<button data-k="${k}" class="${k?'':'on'}">${l}</button>`).join('')}</div>
+    <div class="hist" id="h-list"></div>`;
+  const draw=f=>{const ev=d.events.filter(e=>!f||(f==='count'?['scan','edit','remove','close'].includes(e.type):e.type===f));
+    m.q('#h-list').innerHTML=ev.length?ev.map(e=>{const [i,l]=T[e.type]||['•',e.type];const sign=e.type==='close'?'':e.qty>0?'+':'';return `<div class="ev"><span style="font-size:18px">${i}</span><div style="flex:1;min-width:0"><b>${l}</b>${e.n>1?` <span class="small muted">(${e.n} okutma)</span>`:''}<div class="small muted">${esc(e.ref)}${e.location?' · '+esc(e.location):''}${e.user?' · '+esc(e.user):''}</div><div class="small muted">${fmtT(e.at)}</div></div><div class="q ${e.type==='close'?'':e.qty>0?'pos':e.qty<0?'neg':''}">${e.type==='close'?'= ':''}${sign}${fmtN(e.qty)}</div></div>`}).join(''):'<div class="empty small">Kayıt yok.</div>'};
+  draw('');m.q('#h-f').onclick=e=>{const b=e.target.closest('button');if(!b)return;m.q('#h-f').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));draw(b.dataset.k)}}
 async function backupCard(el){let d;try{d=await api('GET','/api/backups')}catch(_){return}
   el.innerHTML=`<div class="card pad" style="margin-bottom:12px"><h3 style="font-size:16px;margin-bottom:6px">🗄️ Veritabanı ve yedekler</h3>
     ${d.db==='mysql'?`<div class="note ok" style="margin:0 0 10px">Hostinger MySQL veritabanı kullanılıyor ✓${d.migrated?' · eski veriler '+fmtT(Number(d.migrated))+' tarihinde aktarıldı':''}</div>`
@@ -1404,14 +1468,14 @@ async function backupCard(el){let d;try{d=await api('GET','/api/backups')}catch(
 let locShowPassive=false;
 function viewLocs(v){
   const list=S.locations.filter(l=>locShowPassive||l.active);
-  v.innerHTML=head('Lokasyonlar',`<button class="btn pri" id="l-new">${ic('plus')} Lokasyon ekle</button>`)+`
+  const lm=can('katalog','sayim_yonet');v.innerHTML=head('Lokasyonlar',lm?`<button class="btn pri" id="l-new">${ic('plus')} Lokasyon ekle</button>`:'')+`
   <div class="toolbar"><label class="check small"><input type="checkbox" id="l-pas"${locShowPassive?' checked':''}> Pasif lokasyonları da göster</label></div>
-  ${list.length?`<div class="grid gauto">${list.map(l=>`<div class="card pad" style="${l.active?'':'opacity:.6'}"><div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1;min-width:0"><h3 style="font-size:17px">${esc(l.name)}</h3><div class="small muted" style="margin-top:2px">${esc(LOC_KIND[l.kind]||l.kind)}${l.code?' · <span class="mono">'+esc(l.code)+'</span>':''}${l.active?'':' · Pasif'}</div></div><button class="icon-btn" data-edit="${l.id}" aria-label="Düzenle">${ic('edit',17)}</button></div>
+  ${list.length?`<div class="grid gauto">${list.map(l=>`<div class="card pad" style="${l.active?'':'opacity:.6'}"><div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1;min-width:0"><h3 style="font-size:17px">${esc(l.name)}</h3><div class="small muted" style="margin-top:2px">${esc(LOC_KIND[l.kind]||l.kind)}${l.code?' · <span class="mono">'+esc(l.code)+'</span>':''}${l.active?'':' · Pasif'}</div></div>${lm?`<button class="icon-btn" data-edit="${l.id}" aria-label="Düzenle">${ic('edit',17)}</button>`:''}</div>
     ${l.address?`<div class="small muted" style="margin-top:6px">${esc(l.address)}</div>`:''}
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 12px">${l.open_counts?`<span class="pill acc">${l.open_counts} açık sayım</span>`:''}<span class="pill">${l.counts} sayım</span>${l.open_tickets?`<span class="pill bad">${l.open_tickets} açık kayıt</span>`:''}${l.last_count?`<span class="pill">Son: ${fmtD(l.last_count)}</span>`:''}</div>
-    ${l.active?`<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri sm" data-count="${l.id}">${ic('scan',16)} Sayım başlat</button><button class="btn sm" data-tk="${l.id}">${ic('tool',16)} Arıza/Talep</button><a class="btn sm ghost" href="#/sayimlar" data-hist="${l.id}">Geçmiş</a></div>`:''}</div>`).join('')}</div>`
-  :`<div class="card empty"><b>Henüz lokasyon yok</b>Depo, mağaza, raf veya bölge ekleyin; sayımlar ve arıza/talepler lokasyona bağlanır.<div style="margin-top:12px"><button class="btn pri" id="l-new2">${ic('plus')} İlk lokasyonu ekle</button></div></div>`}`;
-  $('l-new').onclick=()=>locForm();if($('l-new2'))$('l-new2').onclick=()=>locForm();
+    ${l.active?`<div style="display:flex;gap:8px;flex-wrap:wrap">${can('sayim_yonet')?`<button class="btn pri sm" data-count="${l.id}">${ic('scan',16)} Sayım başlat</button>`:''}${can('ariza')?`<button class="btn sm" data-tk="${l.id}">${ic('tool',16)} Arıza/Talep</button>`:''}<a class="btn sm ghost" href="#/sayimlar" data-hist="${l.id}">Geçmiş</a></div>`:''}</div>`).join('')}</div>`
+  :`<div class="card empty"><b>Henüz lokasyon yok</b>Depo, mağaza, raf veya bölge ekleyin; sayımlar ve arıza/talepler lokasyona bağlanır.${lm?`<div style="margin-top:12px"><button class="btn pri" id="l-new2">${ic('plus')} İlk lokasyonu ekle</button></div>`:''}</div>`}`;
+  if($('l-new'))$('l-new').onclick=()=>locForm();if($('l-new2'))$('l-new2').onclick=()=>locForm();
   $('l-pas').onchange=e=>{locShowPassive=e.target.checked;viewLocs(v)};
   v.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>locForm(S.locations.find(l=>l.id===b.dataset.edit)));
   v.querySelectorAll('[data-count]').forEach(b=>b.onclick=()=>newCountModal(b.dataset.count));
@@ -1517,19 +1581,19 @@ const TD={id:null,v:null,
 /* ---------------- ürünler ---------------- */
 let prodQ='',prodOff=0;
 async function viewProducts(v,soft){
-  if(!soft||!$('p-q'))v.innerHTML=head('Ürünler',`<button class="btn" id="p-imp">${ic('upload')} Excel’den yükle</button><button class="btn" id="p-xls">${ic('xls')} Excel</button><button class="btn pri" id="p-new">${ic('plus')} Ürün ekle</button>`)+`
+  if(!soft||!$('p-q'))v.innerHTML=head('Ürünler',`${can('katalog')?`<button class="btn" id="p-imp">${ic('upload')} Excel’den yükle</button>`:''}${can('katalog','rapor')?`<button class="btn" id="p-xls">${ic('xls')} Excel</button>`:''}${can('katalog')?`<button class="btn pri" id="p-new">${ic('plus')} Ürün ekle</button>`:''}`)+`
   <p class="muted small" style="margin:-6px 0 12px">Ürün kataloğu, sayımda okutulan barkodun adını göstermek için kullanılır. Katalogda olmayan barkod da sayılır; adını sonradan girebilirsiniz.</p>
   <div class="toolbar"><input class="in" id="p-q" placeholder="Ara: barkod, ad, kod" value="${esc(prodQ)}" style="max-width:420px"><button class="btn" id="p-scan" title="Kamerayla ara">${ic('scan',18)}</button></div><div class="card" id="p-list"></div><input type="file" id="p-file" accept=".xlsx,.xls,.csv" hidden>`;
   const load=async()=>{const d=await api('GET',`/api/products?q=${encodeURIComponent(prodQ)}&offset=${prodOff}&limit=100`);const el=$('p-list');if(!el)return;
-    el.innerHTML=d.products.length?`<div class="table-wrap"><table class="t"><thead><tr><th>Barkod</th><th>Ürün adı</th><th>Madde kodu</th><th style="text-align:right">Fiyat</th><th>Kategori</th><th></th></tr></thead><tbody>${d.products.map(p=>`<tr><td class="mono">${esc(p.barcode)}</td><td>${p.name?esc(p.name):'<span style="color:var(--warn)">Adsız</span>'}</td><td class="mono">${esc(p.code)}</td><td style="text-align:right;white-space:nowrap">${fmtTL(p.price)}</td><td>${esc(p.category)}</td><td style="text-align:right"><button class="btn sm ghost" data-id="${p.id}">${ic('edit',16)}</button></td></tr>`).join('')}</tbody></table></div>
+    el.innerHTML=d.products.length?`<div class="table-wrap"><table class="t"><thead><tr><th>Barkod</th><th>Ürün adı</th><th>Madde kodu</th><th style="text-align:right">Fiyat</th><th>Kategori</th><th></th></tr></thead><tbody>${d.products.map(p=>`<tr><td class="mono">${esc(p.barcode)}</td><td>${p.name?esc(p.name):'<span style="color:var(--warn)">Adsız</span>'}</td><td class="mono">${esc(p.code)}</td><td style="text-align:right;white-space:nowrap">${fmtTL(p.price)}</td><td>${esc(p.category)}</td><td style="text-align:right;white-space:nowrap">${can('rapor')?`<button class="btn sm ghost" data-h="${esc(p.barcode)}" title="Ürün geçmişi">🕘</button>`:''}${can('katalog')?`<button class="btn sm ghost" data-id="${p.id}">${ic('edit',16)}</button>`:''}</td></tr>`).join('')}</tbody></table></div>
       <div class="pg"><span class="small muted">${fmtN(d.total)} ürün${d.total>100?` · ${prodOff+1}–${Math.min(prodOff+100,d.total)}`:''}</span>${prodOff>0?'<button class="btn sm" id="p-prev">Önceki</button>':''}${prodOff+100<d.total?'<button class="btn sm" id="p-next">Sonraki</button>':''}</div>`
       :`<div class="empty"><b>${prodQ?'Ürün bulunamadı':'Katalog boş'}</b>${prodQ?'':'Excel’den ürün listenizi yükleyin (Barkod, Ürün Adı, Madde Kodu, Fiyat, Birim sütunları). <a href="/api/excel/products-template">Örnek şablonu indir</a>'}</div>`;
-    el.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>prodForm(d.products.find(p=>p.id===b.dataset.id),load));
+    el.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>prodForm(d.products.find(p=>p.id===b.dataset.id),load));el.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>historyModal(b.dataset.h));
     if($('p-prev'))$('p-prev').onclick=()=>{prodOff=Math.max(0,prodOff-100);load()};if($('p-next'))$('p-next').onclick=()=>{prodOff+=100;load()}};
   let tm=0;$('p-q').oninput=e=>{prodQ=e.target.value;prodOff=0;clearTimeout(tm);tm=setTimeout(load,250)};
   $('p-scan').onclick=async()=>{const c=await scanOnce('Ürün barkodunu okut');if(c){prodQ=c;$('p-q').value=c;prodOff=0;load()}};
-  $('p-new').onclick=()=>prodForm(null,load);$('p-xls').onclick=()=>download('/api/excel/products');
-  $('p-imp').onclick=()=>$('p-file').click();
+  if($('p-new'))$('p-new').onclick=()=>prodForm(null,load);if($('p-xls'))$('p-xls').onclick=()=>download('/api/excel/products');
+  if($('p-imp'))$('p-imp').onclick=()=>$('p-file').click();
   $('p-file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;toast('Yükleniyor…');try{const r=await api('POST','/api/products/import',f,{type:'application/octet-stream'});toast(`${r.added} yeni, ${r.updated} güncellendi${r.skipped?`, ${r.skipped} barkodsuz satır atlandı`:''}`);load()}catch(er){fail(er)}};
   await load();
 }
@@ -1585,42 +1649,51 @@ async function viewSettings(v){
 }
 function pendingCard(){const pend=S.users.filter(u=>u.status==='pending');const av=u=>`<div class="av-c">${esc(initials(u.name))}</div>`;
   return pend.length?`<div class="card" id="pending-card" style="border-color:var(--warn);margin-bottom:12px"><div style="padding:14px 16px 6px"><h3 style="font-size:16px">Onay bekleyen hesaplar <span class="pill warn">${pend.length}</span></h3><p class="small muted" style="margin:4px 0 0">Onaylanan kişi e-postası ve kendi belirlediği şifreyle giriş yapar.</p></div><div class="list">${pend.map(u=>`<div class="row" style="flex-wrap:wrap">${av(u)}<div class="main"><div class="ttl">${esc(u.name)}</div><div class="sub"><span>${esc(u.email)}</span>${u.phone?`<span>${esc(u.phone)}</span>`:''}<span>${ago(u.created_at)}</span></div>${u.note?`<div class="small" style="margin-top:3px">“${esc(u.note)}”</div>`:''}</div>
-      <div class="pend-act"><select class="in" data-role="${u.id}" style="width:auto;min-height:36px;padding:5px 8px"><option value="user">Kullanıcı</option><option value="admin">Yönetici</option></select><button class="btn sm bad" data-rej="${u.id}">Reddet</button><button class="btn sm pri" data-ok="${u.id}">${ic('check',16)} Onayla</button></div></div>`).join('')}</div></div>`:''}
+      <div class="pend-act"><select class="in" data-role="${u.id}" style="width:auto;min-height:36px;padding:5px 8px">${PERM_PRESETS.map(([n])=>`<option value="${esc(n)}"${n==='Depo'?' selected':''}>${esc(n)}</option>`).join('')}<option value="admin">Yönetici</option></select><button class="btn sm bad" data-rej="${u.id}">Reddet</button><button class="btn sm pri" data-ok="${u.id}">${ic('check',16)} Onayla</button></div></div>`).join('')}</div></div>`:''}
 function usersCard(){
   const rej=S.users.filter(u=>u.status==='rejected'),rest=S.users.filter(u=>!['pending','rejected'].includes(u.status));
   const av=u=>`<div class="av-c">${esc(initials(u.name))}</div>`;
-  return `<div class="card"><div style="display:flex;align-items:center;padding:14px 16px 6px"><h3 style="font-size:16px;flex:1">Kullanıcılar</h3><button class="btn sm pri" id="u-new">${ic('plus',16)} Ekle</button></div><div class="list">${rest.map(u=>`<div class="row">${av(u)}<div class="main"><div class="ttl">${esc(u.name)} ${u.role==='admin'?'<span class="pill acc">Yönetici</span>':''} ${u.active?'':'<span class="pill">Pasif</span>'}</div><div class="sub">${u.email?`<span>${esc(u.email)}</span>`:`<span class="mono">${esc(u.username)}</span>`}${u.phone?`<span>${esc(u.phone)}</span>`:''}</div></div><button class="btn sm ghost" data-u="${u.id}">${ic('edit',16)}</button></div>`).join('')}
+  return `<div class="card"><div style="display:flex;align-items:center;padding:14px 16px 6px"><h3 style="font-size:16px;flex:1">Kullanıcılar</h3><button class="btn sm pri" id="u-new">${ic('plus',16)} Ekle</button></div><div class="list">${rest.map(u=>`<div class="row">${av(u)}<div class="main"><div class="ttl">${esc(u.name)} ${u.role==='admin'?'<span class="pill acc">Yönetici</span>':`<span class="pill">${esc(presetOf(u.perms||[]))}</span>`} ${u.active?'':'<span class="pill">Pasif</span>'}</div><div class="sub">${u.email?`<span>${esc(u.email)}</span>`:`<span class="mono">${esc(u.username)}</span>`}${u.phone?`<span>${esc(u.phone)}</span>`:''}</div></div><button class="btn sm ghost" data-u="${u.id}">${ic('edit',16)}</button></div>`).join('')}
   ${rej.map(u=>`<div class="row" style="opacity:.7">${av(u)}<div class="main"><div class="ttl">${esc(u.name)} <span class="pill bad">Reddedildi</span></div><div class="sub"><span>${esc(u.email)}</span></div></div><button class="btn sm" data-ok="${u.id}">Onayla</button><button class="btn sm ghost bad" data-del="${u.id}" aria-label="Sil">${ic('trash',16)}</button></div>`).join('')}</div></div>`}
 function bindUsers(v){
   $('u-new').onclick=()=>userForm();v.querySelectorAll('[data-u]').forEach(b=>b.onclick=()=>userForm(S.users.find(u=>u.id===b.dataset.u)));
   const upd=u=>{const i=S.users.findIndex(x=>x.id===u.id);if(i>=0)S.users[i]=u;calcPending();viewSettings($('view'))};
-  v.querySelectorAll('[data-ok]').forEach(b=>b.onclick=async()=>{const sel=v.querySelector(`[data-role="${b.dataset.ok}"]`);b.disabled=true;try{const r=await api('POST',`/api/users/${b.dataset.ok}/approve`,{role:sel?sel.value:'user'});toast(`${r.user.name} onaylandı`+(S.mail.enabled&&r.user.email?', e-posta gönderildi':''));upd(r.user)}catch(e){b.disabled=false;fail(e)}});
+  v.querySelectorAll('[data-ok]').forEach(b=>b.onclick=async()=>{const sel=v.querySelector(`[data-role="${b.dataset.ok}"]`);b.disabled=true;try{const pv=sel?sel.value:'Depo';const pp=PERM_PRESETS.find(([n])=>n===pv);const r=await api('POST',`/api/users/${b.dataset.ok}/approve`,{role:pv==='admin'?'admin':'user',perms:pp?pp[1]:undefined});toast(`${r.user.name} onaylandı`+(S.mail.enabled&&r.user.email?', e-posta gönderildi':''));upd(r.user)}catch(e){b.disabled=false;fail(e)}});
   v.querySelectorAll('[data-rej]').forEach(b=>b.onclick=async()=>{const u=S.users.find(x=>x.id===b.dataset.rej);if(!await confirmBox('Başvuru reddedilsin mi?',`${esc(u.name)} (${esc(u.email)}) giriş yapamayacak. Sonradan yine onaylayabilirsiniz.`,'Reddet',true))return;try{const r=await api('POST',`/api/users/${u.id}/reject`);upd(r.user)}catch(e){fail(e)}});
   v.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!await confirmBox('Başvuru silinsin mi?','Kişi aynı e-postayla yeniden başvurabilir.','Sil',true))return;try{await api('DELETE','/api/users/'+b.dataset.del);S.users=S.users.filter(x=>x.id!==b.dataset.del);calcPending();viewSettings($('view'))}catch(e){fail(e)}});
 }
+/* yetki seçimi: hazır roller + tek tek */
+function permBox(sel){sel=new Set(sel);const pr=presetOf(sel);
+  return `<label class="f">Yetki seviyesi<select class="in" name="preset">${PERM_PRESETS.map(([n])=>`<option${n===pr?' selected':''}>${n}</option>`).join('')}<option${pr==='Özel'?' selected':''}>Özel</option></select></label>
+  <div class="perm-grid">${PERM_INFO.map(([k,l,d])=>`<label><input type="checkbox" name="perm" value="${k}"${sel.has(k)?' checked':''}><span><b>${l}</b><small>${d}</small></span></label>`).join('')}</div>`}
+function bindPermBox(el){if(!el)return;const ps=el.querySelector('[name=preset]');const boxes=[...el.querySelectorAll('[name=perm]')];
+  ps.onchange=()=>{const f=PERM_PRESETS.find(([n])=>n===ps.value);if(f)boxes.forEach(b=>b.checked=f[1].includes(b.value))};
+  boxes.forEach(b=>b.onchange=()=>{ps.value=presetOf(boxes.filter(x=>x.checked).map(x=>x.value))})}
 function userForm(u){const isNew=!u;u=u||{role:'user',active:true};
   const m=modal({title:isNew?'Kullanıcı ekle':'Kullanıcıyı düzenle',body:`<form class="form"><label class="f">Ad soyad<input class="in" name="name" value="${esc(u.name||'')}" required autofocus></label>
   ${isNew?`<label class="f">Kullanıcı adı<input class="in" name="username" required autocapitalize="none" placeholder="ör. ahmet.k"></label>`:`<div class="small muted">Kullanıcı adı: <span class="mono">${esc(u.username)}</span></div>`}
   <label class="f">E-posta<input class="in" name="email" type="email" value="${esc(u.email||'')}"></label>
   <label class="f">Lokasyonu<select class="in" name="location_id">${locOptions(u.location_id||'','Otomatik (ürünün bulunduğu lokasyon)')}</select><span class="h">Elden teslimde stok buradan düşülür</span></label>
-  <label class="f">Rol<select class="in" name="role"><option value="user"${u.role==='user'?' selected':''}>Kullanıcı — sayım yapar, arıza/talep açar</option><option value="admin"${u.role==='admin'?' selected':''}>Yönetici — her şeyi yönetir</option></select></label>
+  <label class="f">Rol<select class="in" name="role"><option value="user"${u.role==='user'?' selected':''}>Kullanıcı — aşağıdaki yetkilerle</option><option value="admin"${u.role==='admin'?' selected':''}>Yönetici — her şeyi yönetir</option></select></label>
+  <div id="perm-box">${permBox(u.perms||PERM_PRESETS.find(x=>x[0]==='Depo')[1])}</div>
   <label class="f">${isNew?'Şifre':'Yeni şifre'}<input class="in" name="password" type="password" minlength="6" autocomplete="new-password" ${isNew?'required':'placeholder="Değiştirmeyecekseniz boş bırakın"'}></label>
   ${isNew?`<label class="check"><input type="checkbox" name="sendMail" checked> E-posta varsa hesap bilgisi gönderilsin (şifre gönderilmez)</label>`:`<label class="check"><input type="checkbox" name="active"${u.active?' checked':''}> Hesap aktif</label>`}</form>`,
   actions:`<button class="btn" data-c>Vazgeç</button><button class="btn pri" data-ok>Kaydet</button>`});
-  m.q('[data-c]').onclick=()=>m.close();
-  const go=async()=>{const fd=new FormData(m.q('form'));const f=Object.fromEntries(fd);if(isNew)f.sendMail=fd.has('sendMail');else{f.active=fd.has('active');if(!f.password)delete f.password}
+  m.q('[data-c]').onclick=()=>m.close();bindPermBox(m.q('#perm-box'));const roleSel=m.q('[name=role]');const syncRole=()=>{m.q('#perm-box').hidden=roleSel.value==='admin'};roleSel.onchange=syncRole;syncRole();
+  const go=async()=>{const fd=new FormData(m.q('form'));const f=Object.fromEntries(fd);f.perms=fd.getAll('perm');delete f.perm;delete f.preset;if(isNew)f.sendMail=fd.has('sendMail');else{f.active=fd.has('active');if(!f.password)delete f.password}
     try{const r=isNew?await api('POST','/api/users',f):await api('PATCH','/api/users/'+u.id,f);const i=S.users.findIndex(x=>x.id===r.user.id);if(i>=0)S.users[i]=r.user;else S.users.push(r.user);m.close();toast('Kaydedildi');viewSettings($('view'))}catch(e){formErr(m,e.message)}};
   m.q('[data-ok]').onclick=go;m.q('form').onsubmit=e=>{e.preventDefault();go()};
 }
 function viewMore(v){v.innerHTML=head('Daha fazla')+installCard(true)+(S.pending?`<a class="card pad banner" href="#/ayarlar" style="margin-bottom:12px">${ic('user',22)}<div style="flex:1"><b>${S.pending} hesap başvurusu onay bekliyor</b></div></a>`:'')+`<div class="card list">
-  <a class="row" href="#/teslimler">${ic('user')}<div class="main"><div class="ttl">${isAdmin()?'Teslim geçmişi':'Teslimlerim'}</div><div class="sub">Kim hangi ürünü teslim etti, kişi bazında özet</div></div></a>
-  <a class="row" href="#/malkabul">${ic('down')}<div class="main"><div class="ttl">Mal Kabul</div><div class="sub">Gelen ürünü okutup stoğa ekle</div></div></a>
-  <a class="row" href="#/performans">${ic('check')}<div class="main"><div class="ttl">${isAdmin()?'Performans':'Performansım'}</div><div class="sub">Kim ne kadar saydı, teslim etti, kabul etti</div></div></a>
-  <a class="row" href="#/stok">${ic('stack')}<div class="main"><div class="ttl">Stok</div><div class="sub">Lokasyon bazında mevcut stok, Excel</div></div></a>
-  <a class="row" href="#/lokasyonlar">${ic('pin')}<div class="main"><div class="ttl">Lokasyonlar</div><div class="sub">Depo, mağaza, raf</div></div></a>
-  <a class="row" href="#/kayitlar">${ic('tool')}<div class="main"><div class="ttl">Arıza & Talep</div><div class="sub">${S.openTickets?S.openTickets+' açık kayıt':'Kayıtlar'}</div></div></a>
-  <a class="row" href="#/urunler">${ic('box')}<div class="main"><div class="ttl">Ürünler</div><div class="sub">Katalog, Excel’den yükleme</div></div></a>
-  <a class="row" href="#/sayimlar">${ic('scan')}<div class="main"><div class="ttl">Tüm sayımlar</div><div class="sub">Geçmiş sayımlar, Excel raporu</div></div></a>
+  ${navOk('deliver')?`<a class="row" href="#/teslim">${ic('hand')}<div class="main"><div class="ttl">Elden Teslim</div><div class="sub">Okut, stoktan düş</div></div></a>`:''}
+  ${navOk('dhist')?`<a class="row" href="#/teslimler">${ic('user')}<div class="main"><div class="ttl">${can('rapor')?'Teslim geçmişi':'Teslimlerim'}</div><div class="sub">Kim hangi ürünü teslim etti, kişi bazında özet</div></div></a>`:''}
+  ${navOk('receive')?`<a class="row" href="#/malkabul">${ic('down')}<div class="main"><div class="ttl">Mal Kabul</div><div class="sub">Gelen ürünü okutup stoğa ekle</div></div></a>`:''}
+  <a class="row" href="#/performans">${ic('check')}<div class="main"><div class="ttl">${can('rapor')?'Performans':'Performansım'}</div><div class="sub">Kim ne kadar saydı, teslim etti, kabul etti</div></div></a>
+  ${navOk('stock')?`<a class="row" href="#/stok">${ic('stack')}<div class="main"><div class="ttl">Stok</div><div class="sub">Lokasyon bazında mevcut stok, ürün geçmişi, Excel</div></div></a>`:''}
+  ${navOk('locs')?`<a class="row" href="#/lokasyonlar">${ic('pin')}<div class="main"><div class="ttl">Lokasyonlar</div><div class="sub">Depo, mağaza, raf</div></div></a>`:''}
+  ${navOk('tickets')?`<a class="row" href="#/kayitlar">${ic('tool')}<div class="main"><div class="ttl">Arıza & Talep</div><div class="sub">${S.openTickets?S.openTickets+' açık kayıt':'Kayıtlar'}</div></div></a>`:''}
+  ${navOk('products')?`<a class="row" href="#/urunler">${ic('box')}<div class="main"><div class="ttl">Ürünler</div><div class="sub">Katalog${can('rapor')?', ürün geçmişi':''}${can('katalog')?', Excel’den yükleme':''}</div></div></a>`:''}
+  ${navOk('counts')?`<a class="row" href="#/sayimlar">${ic('scan')}<div class="main"><div class="ttl">Tüm sayımlar</div><div class="sub">Geçmiş sayımlar, Excel raporu</div></div></a>`:''}
   <a class="row" href="#" id="mo-th"><span style="font-size:20px;width:20px;text-align:center">🎨</span><div class="main"><div class="ttl">Görünüm / Tema</div><div class="sub">${esc((parseTheme(S.me.theme)||{ad:'Petrol'}).ad)}</div></div></a>
   <a class="row" href="#/ayarlar">${ic('gear')}<div class="main"><div class="ttl">Ayarlar</div><div class="sub">Hesabım, kullanıcılar, e-posta bildirimleri</div></div></a>
   <a class="row" href="#" id="mo-out">${ic('lock')}<div class="main"><div class="ttl">Çıkış yap</div><div class="sub">${esc(S.me.name)} (${esc(S.me.username)})</div></div></a></div>`;
