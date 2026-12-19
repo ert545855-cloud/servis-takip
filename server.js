@@ -299,7 +299,7 @@ app.get('/api/bootstrap', wrap(auth), wrap(async (req, res) => {
     users: (req.user.role === 'admin' ? await all('SELECT * FROM users ORDER BY name COLLATE NOCASE') : await all("SELECT * FROM users WHERE status = 'active' ORDER BY name COLLATE NOCASE")).map(u => (req.user.role === 'admin' || u.id === req.user.id ? pub(u) : { ...pub(u), email: '', phone: '' })),
     locations: await locationRows(),
     productCount: (await one('SELECT COUNT(*) n FROM products')).n, pending: req.user.role === 'admin' ? await pendingCount() : 0,
-    mail: { enabled: mailEnabled(), mode: mailMode() },
+    mail: { enabled: mailEnabled(), mode: mailMode() }, epoch: getSettings().resetAt || '0',
   });
 }));
 app.get('/api/dashboard', wrap(auth), wrap(async (req, res) => {
@@ -891,7 +891,10 @@ async function deliveryRows(where = '', ...p) {
 }
 const deliveryOut = async id => { const d = (await deliveryRows('WHERE d.id = ?', id))[0]; if (!d) return null; d.items = await all('SELECT i.barcode, i.code, i.name, i.qty, l.name location_name FROM delivery_items i LEFT JOIN locations l ON l.id = i.location_id WHERE i.delivery_id = ? ORDER BY i.id', id); return d; };
 /* elden teslim: aynı cid ikinci kez gelirse (çevrimdışı tekrar gönderim) yeni kayıt açılmaz */
+const resetAt = () => Number(getSettings().resetAt || 0);
+const beforeReset = b => resetAt() && Number(b && b.at) && Number(b.at) < resetAt();
 async function createDelivery(user, b) {
+  if (beforeReset(b)) throw Object.assign(new Error('Sıfırlamadan önceki kayıt, alınmadı'), { status: 410 });
   const cid = str(b.cid, 60) || newId();
   const ex = await one('SELECT id FROM deliveries WHERE cid = ?', cid); if (ex) return { dup: true, delivery: await deliveryOut(ex.id) };
   if (!await one('SELECT 1 x FROM locations WHERE active = 1')) throw Object.assign(new Error('Önce bir lokasyon oluşturun'), { status: 400 });
@@ -1091,6 +1094,7 @@ setInterval(async () => {
 
 /* ---- mal kabul: gelen ürün okutulup stoğa eklenir ---- */
 async function createReceipt(user, b) {
+  if (beforeReset(b)) throw Object.assign(new Error('Sıfırlamadan önceki kayıt, alınmadı'), { status: 410 });
   const cid = str(b.cid, 60) || newId();
   const ex = await one('SELECT id FROM receipts WHERE cid = ?', cid); if (ex) return { dup: true, receipt: await receiptOut(ex.id) };
   // lokasyon seçildiyse hepsi oraya; "Otomatik" ise her ürün kendi lokasyonuna (teslimin düştüğü yere)
@@ -1233,6 +1237,24 @@ app.get('/api/backups', wrap(auth), isAdmin, wrap(async (req, res) => {
 }));
 app.post('/api/backups/now', wrap(auth), isAdmin, wrap(async (req, res) => {
   const r = await DB.writeBackup('elle'); await setSetting('lastBackup', String(now())); res.json({ ok: true, name: path.basename(r.file), size: r.size, counts: r.counts });
+}));
+/* TÜM VERİLERİ SIFIRLA: önce tam yedek alınır; yalnızca isteyen yöneticinin hesabı ve uygulama ayarları kalır */
+app.post('/api/admin/reset', json('10kb'), wrap(auth), isAdmin, wrap(async (req, res) => {
+  if (String((req.body || {}).confirm || '').trim().toLocaleUpperCase('tr-TR') !== 'SIFIRLA') return res.status(400).json({ error: 'Onay için SIFIRLA yazın' });
+  const bk = await DB.writeBackup('sifirlama-oncesi'); await setSetting('lastBackup', String(now()));
+  const me = req.user.id;
+  const keep = new Set(['users', 'sessions', 'settings']);
+  const removed = {};
+  await tx(async () => {
+    for (const t of Object.keys(DB.TABLES)) if (!keep.has(t)) { removed[t] = Number((await one(`SELECT COUNT(*) n FROM ${t}`)).n); await run(`DELETE FROM ${t}`); }
+    removed.users = Number((await one('SELECT COUNT(*) n FROM users WHERE id <> ?', me)).n);
+    await run('DELETE FROM users WHERE id <> ?', me);
+    await run('UPDATE users SET location_id = NULL WHERE id = ?', me);
+    await run('DELETE FROM sessions WHERE user_id <> ?', me);
+  });
+  await setSetting('resetAt', String(now()));
+  broadcast({ type: 'reset' });
+  res.json({ ok: true, backup: path.basename(bk.file), removed });
 }));
 app.get('/api/backups/:name', wrap(auth), isAdmin, wrap(async (req, res) => {
   const f = DB.backupPath(req.params.name); if (!f || !fs.existsSync(f)) return res.status(404).json({ error: 'Yedek bulunamadı' });

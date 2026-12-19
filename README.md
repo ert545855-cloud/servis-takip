@@ -24,6 +24,7 @@
 - **Veritabanı:** `MYSQL_*` değişkenleri girildiyse Hostinger MySQL kullanılır; girilmediyse `DATA_DIR` içindeki SQLite dosyası (varsayılan `~/sayim-data/sayim.db`, yeniden yayında silinmez).
 - **MySQL'e geçiş:** MySQL boşsa ve SQLite dosyasında veri varsa, ilk açılışta tüm tablolar tek işlemde MySQL'e kopyalanır, satır sayıları tablo tablo karşılaştırılır; tutmazsa geri alınır ve uygulama açılmaz (veri kaybı olmaz). Eski dosya `sayim-mysql-oncesi-<tarih>.db` olarak saklanır.
 - **Yedek:** Her gece 03:00'ten sonra tüm veritabanı sıkıştırılmış JSON olarak `DATA_DIR/yedekler` klasörüne yazılır, 30 gün saklanır. Ayarlar → Veritabanı ve yedekler'den elle yedek alınır ve indirilir.
+- **Sıfırlama:** Ayarlar → Tüm verileri sıfırla (yalnızca yönetici, SIFIRLA yazarak). Önce tam yedek alınır; isteyen yöneticinin hesabı ve uygulama ayarları dışında her şey silinir. Telefonlardaki bekleyen eski kayıtlar ve önbellek kendiliğinden temizlenir, sıfırlamadan önceki çevrimdışı kayıtlar sunucuya alınmaz.
 - **Hesaplar:** Herkes "Hesap aç" ile e-postası ve şifresiyle başvurur; başvuru yöneticiye düşer (uygulamada ve e-postayla). Yönetici onaylayınca hesap açılır. `ADMIN_EMAIL` adresiyle (varsayılan basemirhan28@gmail.com) açılan hesap onay beklemeden yönetici olur.
 - **Madde kodu:** Katalogda olmayan barkod okutulunca fiyat etiketindeki madde kodu (K, Ş, E, Z, R, B, M + rakam, ör. M0046369) ve ürün adı kamerayla okunur (Ümraniye Şampiyonları'ndaki etiket okuyucu), kontrol edilip kaydedilir. Madde koduyla da okutma yapılabilir.
 

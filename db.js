@@ -197,7 +197,10 @@ async function dump() {
 async function writeBackup(tag) {
   const dir = path.join(DATA_DIR, 'yedekler'); fs.mkdirSync(dir, { recursive: true });
   const d = await dump(); const buf = zlib.gzipSync(Buffer.from(JSON.stringify(d)));
-  const file = path.join(dir, `sayim-yedek-${new Date().toISOString().slice(0, 10)}${tag ? '-' + tag : ''}.json.gz`);
+  // elle/sıfırlama yedeklerinde saat de var: aynı gün alınan ikinci yedek ilkinin üstüne yazılmasın
+  const t = new Date(Date.now() + 3 * 3600e3).toISOString();
+  let file = path.join(dir, `sayim-yedek-${t.slice(0, 10)}${tag ? '-' + t.slice(11, 16).replace(':', '') + '-' + tag : ''}.json.gz`);
+  for (let i = 2; tag && fs.existsSync(file); i++) file = file.replace(/(-\d+)?\.json\.gz$/, '') .replace(/$/, `-${i}.json.gz`);
   fs.writeFileSync(file + '.tmp', buf); fs.renameSync(file + '.tmp', file);
   const files = fs.readdirSync(dir).filter(f => f.startsWith('sayim-yedek-')).sort();
   while (files.length > 30) { try { fs.unlinkSync(path.join(dir, files.shift())); } catch { break; } }

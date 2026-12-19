@@ -636,7 +636,7 @@ $('logout-btn').onclick=async()=>{try{await api('POST','/api/logout')}catch(_){}
 /* ---------------- başlangıç ---------------- */
 async function start(){
   const rm=location.hash.match(/^#\/sifre\/([a-f0-9]{20,100})/);if(rm){showAuth('reset',rm[1]);return}
-  try{const b=await api('GET','/api/bootstrap');Object.assign(S,{me:b.me,users:b.users,locations:b.locations,appName:b.appName,mail:b.mail,productCount:b.productCount})}catch(e){if(e.status!==401){$('boot').textContent='Sunucuya ulaşılamadı. Sayfayı yenileyin.'}return}
+  try{const b=await api('GET','/api/bootstrap',undefined,{noCache:true});if(await checkEpoch(b.epoch))return;Object.assign(S,{me:b.me,users:b.users,locations:b.locations,appName:b.appName,mail:b.mail,productCount:b.productCount})}catch(e){if(e.status!==401){$('boot').textContent='Sunucuya ulaşılamadı. Sayfayı yenileyin.'}return}
   if(S.me.theme)applyTheme(S.me.theme);
   calcPending();setTimeout(()=>{loadZW().catch(()=>{})},400); // okuyucu motoru önceden hazır olsun
   if(!OFF.inited){OFF.inited=true;OFF.init()}OFF.badge();setTimeout(()=>OFF.prefetch(),3000);
@@ -653,7 +653,7 @@ function closeEvents(){if(S.es){S.es.close();S.es=null}setConn(false)}
 function setConn(on){S.conn=on;for(const el of document.querySelectorAll('.conn')){el.classList.toggle('on',on);el.title=on?'Canlı bağlantı açık':'Canlı bağlantı yok (yenileme ile güncellenir)'}}
 setInterval(()=>{if(S.conn&&Date.now()-S.lastMsg>40000)setConn(false)},10000);
 let locTimer=0;
-function onEvent(d){
+function onEvent(d){if(d.type==='reset'){if(!S.resetting)wipeLocal().then(()=>{localStorage.removeItem('sayim-epoch');location.reload()});return}
   if(d.type==='count-item'||d.type==='count-item-removed'||d.type==='count'||d.type==='count-removed'){CD.onEvent(d);if(d.type==='count'||d.type==='count-removed')softRefresh(['counts','dash','locs'])}
   else if(d.type==='ticket'||d.type==='ticket-removed'){refreshTicketBadge();TD.onEvent(d);softRefresh(['tickets','dash','locs'])}
   else if(d.type==='locations'){clearTimeout(locTimer);locTimer=setTimeout(async()=>{try{S.locations=(await api('GET','/api/locations')).locations;softRefresh(['locs','counts','dash'])}catch(_){}},250)}
@@ -1099,6 +1099,13 @@ const IDB={db:null,
   open(){if(this.db)return Promise.resolve(this.db);return new Promise((res,rej)=>{try{const r=indexedDB.open('sayim',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>{this.db=r.result;res(this.db)};r.onerror=()=>rej(r.error)}catch(e){rej(e)}})},
   async get(k){try{const db=await this.open();return await new Promise(res=>{const q=db.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(undefined)})}catch(_){return undefined}},
   async set(k,v){try{const db=await this.open();await new Promise(res=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=res;t.onerror=res})}catch(_){}}};
+/* sunucuda veriler sıfırlandıysa telefondaki bekleyen kayıtlar, sepetler ve önbellek silinir (tercihler, tema kalır) */
+async function wipeLocal(){const drop=['sayim-dq','sayim-rq','sayim-cart','sayim-mkcart','sayim-mkloc','sayim-lastloc','sayim-tsloc','sayim-stk','sayim-cidx'];
+  for(const k of Object.keys(localStorage))if(drop.includes(k)||k.startsWith('sayim-q-')||k.startsWith('sayim-c:'))localStorage.removeItem(k);
+  await IDB.set('pending',{deliveries:[],receipts:[],scans:{},at:Date.now()});await IDB.set('catalog',null)}
+async function checkEpoch(ep){ep=String(ep||'0');const mine=localStorage.getItem('sayim-epoch');
+  if(mine===null&&ep==='0'){localStorage.setItem('sayim-epoch',ep);return false}
+  if(mine!==ep){await wipeLocal();localStorage.setItem('sayim-epoch',ep);location.reload();return true}return false}
 const OFF={
   dq:LS.get('sayim-dq',[]), // bekleyen elden teslimler
   rq:LS.get('sayim-rq',[]), // bekleyen mal kabuller
@@ -1370,6 +1377,18 @@ async function viewPerformance(v){const d0=new Date();d0.setHours(0,0,0,0);const
     <div class="pf-hours" title="Saatlere göre işlem">${u.hours.map((h,i)=>`<span style="height:${Math.round(4+h/max*36)}px;opacity:${h?1:.18}" title="${String(i).padStart(2,'0')}:00 · ${h} işlem"></span>`).join('')}</div><div class="pf-hl"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div></div>`).join('')}</div>`:'<div class="card empty">Kullanıcı yok.</div>'}
 
 /* ---------------- veritabanı ve yedekler (yönetici) ---------------- */
+/* yönetici: tüm verileri sıfırla (önce otomatik yedek) */
+function resetCard(v){const el=document.createElement('div');v.appendChild(el);
+  el.innerHTML=`<div class="card pad" style="margin:12px 0;border-color:var(--bad)"><h3 style="font-size:16px;margin-bottom:6px;color:var(--bad)">⚠️ Tüm verileri sıfırla</h3>
+    <p class="small muted" style="margin:0 0 10px">Ürünler, lokasyonlar, sayımlar, teslimler, mal kabuller, arıza/talepler, gün sonu kayıtları ve <b>sizin dışınızdaki tüm kullanıcı hesapları</b> silinir. Yalnızca sizin hesabınız ve uygulama ayarları kalır. Silmeden önce tam yedek otomatik alınır (Veritabanı ve yedekler kartından indirilebilir).</p>
+    <button class="btn" id="rs-go" style="color:var(--bad);border-color:var(--bad)">Verileri sıfırla…</button></div>`;
+  el.querySelector('#rs-go').onclick=()=>{const m=modal({title:'Tüm veriler silinsin mi?',body:`<p>Silinen veriler uygulamadan geri getirilemez. Silmeden hemen önce tam yedek alınır ve Ayarlar → Veritabanı ve yedekler’de indirilebilir durumda saklanır.</p><p>Hesabınız (<b>${esc(S.me.email||S.me.username)}</b>) kalacak, diğer her şey silinecek.</p><label class="f">Onaylamak için SIFIRLA yazın<input class="in" id="rs-in" autocomplete="off" autocapitalize="characters"></label><div class="err" id="rs-err"></div>`,
+    actions:`<button class="btn" data-c>Vazgeç</button><button class="btn" id="rs-ok" style="background:var(--bad);border-color:var(--bad);color:#fff" disabled>Sıfırla</button>`});
+    const inp=m.q('#rs-in'),ok=m.q('#rs-ok');inp.oninput=()=>{ok.disabled=inp.value.trim().toLocaleUpperCase('tr-TR')!=='SIFIRLA'};m.q('[data-c]').onclick=()=>m.close();
+    ok.onclick=async()=>{ok.disabled=true;ok.textContent='Siliniyor…';S.resetting=true;
+      try{const r=await api('POST','/api/admin/reset',{confirm:inp.value});await wipeLocal();localStorage.removeItem('sayim-epoch');m.close();
+        alert('Veriler sıfırlandı. Yedek: '+r.backup);location.hash='#/';location.reload()}
+      catch(e){S.resetting=false;ok.disabled=false;ok.textContent='Sıfırla';m.q('#rs-err').textContent=e.message}}}}
 async function backupCard(el){let d;try{d=await api('GET','/api/backups')}catch(_){return}
   el.innerHTML=`<div class="card pad" style="margin-bottom:12px"><h3 style="font-size:16px;margin-bottom:6px">🗄️ Veritabanı ve yedekler</h3>
     ${d.db==='mysql'?`<div class="note ok" style="margin:0 0 10px">Hostinger MySQL veritabanı kullanılıyor ✓${d.migrated?' · eski veriler '+fmtT(Number(d.migrated))+' tarihinde aktarıldı':''}</div>`
@@ -1561,7 +1580,7 @@ async function viewSettings(v){
       const b=m.q('[data-ok]');b.onclick=async()=>{b.disabled=true;try{await api('POST','/api/mail/test',Object.fromEntries(new FormData(m.q('form'))));m.close();toast('Deneme e-postası gönderildi')}catch(er){b.disabled=false;formErr(m,er.message)}}};
     $('rep-now').onclick=async()=>{try{await api('POST','/api/report/send');toast('Özet gönderildi')}catch(er){fail(er)}};
   }
-  if(isAdmin()){bindUsers(v);backupCard($('bk-card'))}
+  if(isAdmin()){bindUsers(v);backupCard($('bk-card'));resetCard(v)}
   api('GET','/api/day-closes').then(r=>{const el=$('dc-card');if(!el||!r.days.length)return;el.innerHTML=`<div class="card" style="margin-bottom:12px"><div style="padding:14px 16px 6px"><h3 style="font-size:16px">Gün sonu kayıtları</h3><p class="small muted" style="margin:4px 0 0">Her gece 00:30’da biten gün kapanır. Telefonlar 00:00’da bekleyen işlemleri aktarır; daha geç gelenler ertesi günün raporunda “geç aktarılan” olarak çıkar.</p></div><div class="list">${r.days.slice(0,7).map(d=>`<div class="row"><div class="main"><div class="ttl">${d.day.split('-').reverse().join('.')}</div><div class="sub"><span>${d.summary.deliveries||0} teslim · ${fmtN(d.summary.deliveredQty||0)} adet</span><span>${d.summary.counts||0} sayım</span>${d.summary.late?`<span>${d.summary.late} geç aktarılan</span>`:''}<span>${d.mailed?'e-posta gitti':'e-posta yok'}</span></div></div><button class="btn sm" data-day="${d.day}">${ic('xls',16)}</button></div>`).join('')}</div></div>`;el.querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>download('/api/excel/day/'+b.dataset.day))}).catch(()=>{});
 }
 function pendingCard(){const pend=S.users.filter(u=>u.status==='pending');const av=u=>`<div class="av-c">${esc(initials(u.name))}</div>`;
