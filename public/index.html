@@ -451,17 +451,23 @@ const locName=id=>(S.locations.find(l=>l.id===id)||{}).name||'';
 
 /* API */
 class ApiErr extends Error{constructor(m,s){super(m);this.status=s}}
+const PIN=/^c:\/api\/(bootstrap|dashboard|counts\?|locations)/;
+/* internetsizken: önce tam adresin kopyası, yoksa aynı ekranın (sorgu dışında) en son kopyası */
+function cacheGet(ck){const c=LS.get(ck,null);if(c)return c;const base=ck.split('?')[0];if(!/^c:\/api\/(counts|deliveries|receipts|tickets|performance|dashboard|products|day-closes)$/.test(base))return null;const idx=LS.get('sayim-cidx',[])||[];
+  for(let i=idx.length-1;i>=0;i--)if(idx[i].split('?')[0]===base){const x=LS.get(idx[i],null);if(x)return x}return null}
 async function api(method,url,body,opts={}){
   const o={method,headers:{},credentials:'same-origin'};
   if(body instanceof Blob||body instanceof ArrayBuffer){o.body=body;o.headers['Content-Type']=opts.type||body.type||'application/octet-stream';if(opts.name)o.headers['X-File-Name']=encodeURIComponent(opts.name)}
   else if(body!==undefined){o.body=JSON.stringify(body);o.headers['Content-Type']='application/json'}
   const ck=method==='GET'&&!opts.noCache&&url.startsWith('/api/')&&!/\/changes|since=|\/excel|\/backups|\/files\//.test(url)?'c:'+url:null;
-  let r;try{r=await fetch(url,o)}catch(e){setOffline(true);if(ck){const c=LS.get(ck,null);if(c)return Object.assign(c,{_offline:true})}throw new ApiErr('İnternet bağlantısı yok. Bu ekran ilk kez açılıyor; bağlantı gelince tekrar deneyin.',0)}
+  let r;try{r=await fetch(url,o)}catch(e){setOffline(true);if(ck){const c=cacheGet(ck);if(c)return Object.assign(c,{_offline:true})}
+    throw new ApiErr(method==='GET'?'İnternet yok ve bu ekran telefonda kayıtlı değil. İnternet gelince bir kez açın; sonra internetsiz de açılır.':'İnternet yok; bu işlem için bağlantı gerekiyor.',0)}
   if(S.offline)setOffline(false);
   if(r.status===401&&!opts.noAuth){showAuth();throw new ApiErr('Giriş gerekli',401)}
   let j=null;try{j=await r.json()}catch(_){}
   if(!r.ok)throw new ApiErr((j&&j.error)||('Hata '+r.status),r.status);
-  if(ck&&j){try{const t=JSON.stringify(j);if(t.length<300000){localStorage.setItem('sayim-'+ck,t);const idx=(LS.get('sayim-cidx',[])||[]).filter(k=>k!==ck);idx.push(ck);while(idx.length>60)localStorage.removeItem('sayim-'+idx.shift());LS.set('sayim-cidx',idx)}}catch(_){}}
+  if(ck&&j){try{const t=JSON.stringify(j);if(t.length<300000){localStorage.setItem('sayim-'+ck,t);const idx=(LS.get('sayim-cidx',[])||[]).filter(k=>k!==ck);idx.push(ck);
+    while(idx.length>150){const i=idx.findIndex(k=>!PIN.test(k));if(i<0)break;localStorage.removeItem('sayim-'+idx.splice(i,1)[0])}LS.set('sayim-cidx',idx)}}catch(_){}}
   return j||{};
 }
 function setOffline(v){if(S.offline===v)return;S.offline=v;if(v)setConn(false);if(typeof OFF!=='undefined'){OFF.badge();if(!v)OFF.flushAll('Bağlantı geldi')}}
@@ -646,10 +652,10 @@ $('logout-btn').onclick=async()=>{try{await api('POST','/api/logout')}catch(_){}
 /* ---------------- başlangıç ---------------- */
 async function start(){
   const rm=location.hash.match(/^#\/sifre\/([a-f0-9]{20,100})/);if(rm){showAuth('reset',rm[1]);return}
-  try{const b=await api('GET','/api/bootstrap',undefined,{noCache:true});if(await checkEpoch(b.epoch))return;Object.assign(S,{me:b.me,users:b.users,locations:b.locations,appName:b.appName,mail:b.mail,productCount:b.productCount})}catch(e){if(e.status!==401){$('boot').textContent='Sunucuya ulaşılamadı. Sayfayı yenileyin.'}return}
+  try{const b=await api('GET','/api/bootstrap');if(!b._offline&&await checkEpoch(b.epoch))return;Object.assign(S,{me:b.me,users:b.users,locations:b.locations,appName:b.appName,mail:b.mail,productCount:b.productCount})}catch(e){if(e.status!==401){$('boot').textContent=navigator.onLine?'Sunucuya ulaşılamadı. Sayfayı yenileyin.':'İnternet yok. Uygulamayı ilk kez internetle açmanız gerekiyor; sonra internetsiz de çalışır.';setTimeout(start,8000)}return}
   if(S.me.theme)applyTheme(S.me.theme);
   calcPending();setTimeout(()=>{loadZW().catch(()=>{})},400); // okuyucu motoru önceden hazır olsun
-  if(!OFF.inited){OFF.inited=true;OFF.init()}OFF.badge();setTimeout(()=>OFF.prefetch(),3000);
+  if(!OFF.inited){OFF.inited=true;OFF.init();setInterval(()=>OFF.prefetch(),10*60e3)}OFF.badge();setTimeout(()=>OFF.prefetch(),3000);
   $('auth').hidden=true;$('boot').hidden=true;$('app').hidden=false;
   document.title=S.appName;$('brand-name').textContent=S.appName;$('me-name').textContent=S.me.name;$('me-role').textContent=S.me.role==='admin'?'Yönetici':'Kullanıcı';
   openEvents();refreshTicketBadge();route();
@@ -1193,8 +1199,16 @@ const OFF={
     finally{this.busy=false;this.mirror()}},
   /* gece 00:00'da otomatik aktarım (uygulama açıksa); kapalıysa bağlantı gelince/arka planda */
   /* internet varken: açık sayımları, stokları ve kataloğu telefona al (internetsiz açılabilsin) */
-  async prefetch(){if(S.offline)return;try{await ProdCache.load(true);const d=await api('GET','/api/counts?status=acik');for(const c of d.counts.slice(0,10))await api('GET','/api/counts/'+c.id).catch(()=>{});
-    for(const l of S.locations.filter(l=>l.active).slice(0,10))await api('GET','/api/stock?location='+l.id).catch(()=>{})}catch(_){}},
+  /* internetsiz açılabilsin diye ana ekranların verisi telefona alınır (internet varken, açılıştan birkaç saniye sonra) */
+  async prefetch(){if(S.offline)return;const g=u=>api('GET',u).catch(()=>{});const d0=new Date();d0.setHours(0,0,0,0);
+    try{await ProdCache.load(true);await g('/api/dashboard');const d=await api('GET','/api/counts?status=acik');for(const c of d.counts.slice(0,10))await g('/api/counts/'+c.id);
+      if(navOk('counts'))await g('/api/counts');
+      if(navOk('products'))await g('/api/products?q=&offset=0&limit=100');
+      if(navOk('deliver'))await g(`/api/deliveries?from=${d0.getTime()}&user=${S.me.id}`);
+      if(navOk('receive'))await g('/api/receipts');
+      if(navOk('tickets'))await g('/api/tickets');
+      await g(`/api/performance?from=${d0.getTime()}&to=${Date.now()}`);
+      if(can('rapor')){await g('/api/stock?location=all');for(const l of S.locations.filter(l=>l.active).slice(0,10))await g('/api/stock?location='+l.id)}}catch(_){}},
   scheduleMidnight(){const n=new Date();const m=new Date(n);m.setHours(24,0,5,0);clearTimeout(this.mt);
     this.mt=setTimeout(()=>{this.flushAll('Gün sonu aktarımı');this.scheduleMidnight()},m-n)},
   async periodic(){try{const reg=await navigator.serviceWorker.ready;if(reg.periodicSync){const st=await navigator.permissions.query({name:'periodic-background-sync'});if(st.state==='granted')await reg.periodicSync.register('gun-sonu',{minInterval:12*3600e3})}}catch(_){}},
