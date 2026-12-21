@@ -586,10 +586,13 @@ app.get('/api/counts', wrap(auth), wrap(async (req, res) => {
 app.post('/api/counts', json('20kb'), wrap(auth), need('sayim_yonet'), wrap(async (req, res) => {
   const loc = req.body.location_id ? await one('SELECT * FROM locations WHERE id = ?', req.body.location_id) : null;
   if (!loc) return res.status(400).json({ error: 'Lokasyon seçin' });
+  // internetsiz telefonda açılan sayım: aynı kimlikle ikinci kez gelirse yenisi açılmaz
+  const cid = str(req.body.cid, 60) || null;
+  if (cid) { const ex = await one('SELECT id FROM counts WHERE cid = ?', cid); if (ex) return res.json({ count: await countOut(ex.id), dup: true }); }
   const no = (await one('SELECT COALESCE(MAX(no), 0) + 1 n FROM counts')).n;
   const name = str(req.body.name, 120) || `${loc.name} sayımı · ${new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date())}`;
-  const id = newId(); const t = now();
-  await run('INSERT INTO counts(id, no, name, location_id, status, note, created_by, created_at, updated_at, blind) VALUES(?,?,?,?,?,?,?,?,?,?)', id, no, name, loc.id, 'acik', str(req.body.note, 1000) || null, req.user.id, t, t, req.body.blind ? 1 : 0);
+  const id = newId(); const t = now(); const at = Number(req.body.at); const created = at && at < t && at > t - 14 * 864e5 ? at : t;
+  await run('INSERT INTO counts(id, no, name, location_id, status, note, created_by, created_at, updated_at, blind, cid) VALUES(?,?,?,?,?,?,?,?,?,?,?)', id, no, name, loc.id, 'acik', str(req.body.note, 1000) || null, req.user.id, created, t, req.body.blind ? 1 : 0, cid);
   if (req.body.zones) await addZones(id, req.body.zones, null);
   const c = await countOut(id); broadcast({ type: 'count', count: c }); res.json({ count: c });
 }));

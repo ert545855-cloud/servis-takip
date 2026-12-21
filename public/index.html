@@ -452,6 +452,8 @@ const locName=id=>(S.locations.find(l=>l.id===id)||{}).name||'';
 /* API */
 class ApiErr extends Error{constructor(m,s){super(m);this.status=s}}
 const PIN=/^c:\/api\/(bootstrap|dashboard|counts\?|locations)/;
+function countFromCache(id){const idx=LS.get('sayim-cidx',[])||[];for(let i=idx.length-1;i>=0;i--){if(!idx[i].startsWith('c:/api/counts')&&!idx[i].startsWith('c:/api/dashboard'))continue;const x=LS.get(idx[i],null);
+    const arr=x&&(x.counts||x.openCounts||x.recentCounts||[]);const c=Array.isArray(arr)&&arr.find(c=>c.id===id);if(c)return c}return null}
 /* internetsizken: önce tam adresin kopyası, yoksa aynı ekranın (sorgu dışında) en son kopyası */
 function cacheGet(ck){const c=LS.get(ck,null);if(c)return c;const base=ck.split('?')[0];if(!/^c:\/api\/(counts|deliveries|receipts|tickets|performance|dashboard|products|day-closes)$/.test(base))return null;const idx=LS.get('sayim-cidx',[])||[];
   for(let i=idx.length-1;i>=0;i--)if(idx[i].split('?')[0]===base){const x=LS.get(idx[i],null);if(x)return x}return null}
@@ -563,6 +565,9 @@ function createScanner(video,onCode,{gap=900,onState}={}){
       onState&&onState('snapfail')}
     catch(_){onState&&onState('snapfail')}
     sc.paused=wasPaused;sc.snapping=false};
+  sc.photo=async()=>{let cv=null;
+    if(window.ImageCapture&&sc.track&&sc.track.readyState==='live'){try{const blob=await Promise.race([new ImageCapture(sc.track).takePhoto(),sleep(2500).then(()=>null)]);if(blob)cv=await blobCanvas(blob,3200)}catch(_){cv=null}}
+    if(!cv&&video.videoWidth){cv=document.createElement('canvas');cv.width=video.videoWidth;cv.height=video.videoHeight;cv.getContext('2d').drawImage(video,0,0)}return cv};
   /* dokununca odakla (destekleyen telefonlarda) */
   video.addEventListener('pointerdown',async()=>{if(!sc.track)return;const c=sc.caps||{};try{if(Array.isArray(c.focusMode)&&c.focusMode.includes('single-shot')){await sc.track.applyConstraints({advanced:[{focusMode:'single-shot'}]});setTimeout(()=>sc.track&&sc.track.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{}),900)}}catch(_){}});
   sc.start=async()=>{if(sc.on)return;sc.paused=sc.paused||false;
@@ -655,6 +660,8 @@ async function start(){
   try{const b=await api('GET','/api/bootstrap');if(!b._offline&&await checkEpoch(b.epoch))return;Object.assign(S,{me:b.me,users:b.users,locations:b.locations,appName:b.appName,mail:b.mail,productCount:b.productCount})}catch(e){if(e.status!==401){$('boot').textContent=navigator.onLine?'Sunucuya ulaşılamadı. Sayfayı yenileyin.':'İnternet yok. Uygulamayı ilk kez internetle açmanız gerekiyor; sonra internetsiz de çalışır.';setTimeout(start,8000)}return}
   if(S.me.theme)applyTheme(S.me.theme);
   calcPending();setTimeout(()=>{loadZW().catch(()=>{})},400); // okuyucu motoru önceden hazır olsun
+  setTimeout(()=>{if(navigator.onLine){let simd=false;try{simd=WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]))}catch(_){}
+    for(const u of ['/vendor/tess/tesseract.min.js','/vendor/tess/worker.min.js','/vendor/tess/tur.traineddata.gz',simd?'/vendor/tess/tesseract-core-simd-lstm.wasm.js':'/vendor/tess/tesseract-core-lstm.wasm.js'])fetch(u).catch(()=>{})}},6000);
   if(!OFF.inited){OFF.inited=true;OFF.init();setInterval(()=>OFF.prefetch(),10*60e3)}OFF.badge();setTimeout(()=>OFF.prefetch(),3000);
   $('auth').hidden=true;$('boot').hidden=true;$('app').hidden=false;
   document.title=S.appName;$('brand-name').textContent=S.appName;$('me-name').textContent=S.me.name;$('me-role').textContent=S.me.role==='admin'?'Yönetici':'Kullanıcı';
@@ -724,7 +731,7 @@ const head=(title,right='')=>`<div class="page-head"><h1>${esc(title)}</h1><span
 
 /* ---------------- panel ---------------- */
 async function viewDash(v){
-  const d=await api('GET','/api/dashboard');
+  const d=await api('GET','/api/dashboard');d.openCounts=[...OC.all(),...(d.openCounts||[])];
   const tk=(k,st)=>d.tickets.filter(x=>x.kind===k&&(!st||st.includes(x.status))).reduce((a,x)=>a+x.n,0);
   const act=['acik','islemde','beklemede'];
   v.innerHTML=head('Merhaba, '+S.me.name.split(' ')[0])+(S.pending?`<a class="card pad banner" href="#/ayarlar">${ic('user',22)}<div style="flex:1"><b>${S.pending} hesap başvurusu onay bekliyor</b><div class="small muted">Onaylamak veya reddetmek için dokunun</div></div>${ic('check',20)}</a>`:'')+installCard()+`
@@ -752,14 +759,14 @@ async function viewDash(v){
   if($('q-count'))$('q-count').onclick=()=>newCountModal();if($('q-ariza')){$('q-ariza').onclick=()=>ticketForm({kind:'ariza'});$('q-talep').onclick=()=>ticketForm({kind:'talep'})}
   if($('q-loc'))$('q-loc').onclick=()=>locForm();
 }
-function countRow(c){return `<a class="row" href="#/sayim/${c.id}"><div class="main"><div class="ttl">#${c.no} · ${esc(c.name)}${c.blind?' 🙈':''}</div><div class="sub"><span>${ic('pin',14)} ${esc(c.location_name||'—')}</span><span>${fmtN(c.lines)} çeşit · ${fmtN(c.total)} adet</span><span>${c.status==='acik'?ago(c.updated_at):fmtD(c.closed_at)}</span></div></div>${c.status==='acik'?'<span class="pill acc">Devam ediyor</span>':'<span class="pill ok">Tamamlandı</span>'}</a>`}
+function countRow(c){return `<a class="row" href="#/sayim/${c.id}"><div class="main"><div class="ttl">${c.offline?'<span class="pill warn">Telefonda · aktarılmadı</span> ':'#'+c.no+' · '}${esc(c.name)}${c.blind?' 🙈':''}</div><div class="sub"><span>${ic('pin',14)} ${esc(c.location_name||'—')}</span><span>${fmtN(c.lines)} çeşit · ${fmtN(c.total)} adet</span><span>${c.status==='acik'?ago(c.updated_at):fmtD(c.closed_at)}</span></div></div>${c.status==='acik'?'<span class="pill acc">Devam ediyor</span>':'<span class="pill ok">Tamamlandı</span>'}</a>`}
 function ticketRow(t){return `<a class="row" href="#/kayit/${t.id}"><div class="main"><div class="ttl">${t.kind==='ariza'?'🔧':'📦'} ${esc(T_KIND[t.kind])} #${t.no} · ${esc(t.title)}</div><div class="sub">${t.location_name?`<span>${ic('pin',14)} ${esc(t.location_name)}</span>`:''}${t.product_name?`<span>${esc(t.product_name)}</span>`:''}<span>${esc(t.created_by_name||'')} · ${ago(t.created_at)}</span>${t.assigned_name?`<span>→ ${esc(t.assigned_name)}</span>`:''}${t.comments?`<span>💬 ${t.comments}</span>`:''}${t.files?`<span>📎 ${t.files}</span>`:''}</div></div><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">${t.priority!=='normal'?`<span class="pill ${T_PRCLS[t.priority]}">${T_PRIO[t.priority]}</span>`:''}<span class="pill ${T_STCLS[t.status]}">${T_STATUS[t.status]}</span></div></a>`}
 
 /* ---------------- sayımlar listesi ---------------- */
 let countsFilter=LS.get('sayim-cf',{status:'acik',location:''});
 async function viewCounts(v){
   const q=new URLSearchParams();if(countsFilter.status)q.set('status',countsFilter.status);if(countsFilter.location)q.set('location',countsFilter.location);
-  const d=await api('GET','/api/counts?'+q);
+  const d=await api('GET','/api/counts?'+q);if(countsFilter.status!=='tamamlandi')d.counts=[...OC.all().filter(c=>!countsFilter.location||c.location_id===countsFilter.location),...d.counts];
   v.innerHTML=head('Sayımlar',`${can('rapor')?`<button class="btn" id="c-xls">${ic('xls')} Excel</button>`:''}${can('sayim_yonet')?`<button class="btn pri" id="c-new">${ic('plus')} Yeni sayım</button>`:''}`)+`
   <div class="toolbar"><div class="seg" id="c-st">${[['acik','Devam eden'],['tamamlandi','Tamamlanan'],['','Tümü']].map(([k,l])=>`<button data-k="${k}" class="${countsFilter.status===k?'on':''}">${l}</button>`).join('')}</div>
   <select class="in" id="c-loc" style="width:auto;min-width:180px">${locOptions(countsFilter.location,'Tüm lokasyonlar',false)}</select></div>
@@ -778,7 +785,10 @@ function newCountModal(locId){
   actions:`<button class="btn" data-c>Vazgeç</button><button class="btn pri" data-ok>${ic('scan',18)} Başlat</button>`});
   m.q('[data-c]').onclick=()=>m.close();
   m.q('#nc-loc').onclick=()=>locForm(null,id=>{m.q('select').innerHTML=locOptions(id,'Lokasyon seçin')});
-  const go=async()=>{const f=Object.fromEntries(new FormData(m.q('form')));if(!f.location_id)return formErr(m,'Lokasyon seçin');f.blind=!!f.blind;try{const r=await api('POST','/api/counts',f);LS.set('sayim-lastloc',f.location_id);m.close();location.hash='#/sayim/'+r.count.id}catch(e){formErr(m,e.message)}};
+  const go=async()=>{const f=Object.fromEntries(new FormData(m.q('form')));if(!f.location_id)return formErr(m,'Lokasyon seçin');f.blind=!!f.blind;
+    const offline=()=>{const c=OC.add(f);LS.set('sayim-lastloc',f.location_id);m.close();toast('İnternet yok: sayım telefonda başladı, bağlantı gelince sunucuya aktarılacak');location.hash='#/sayim/'+c.id};
+    if(S.offline||!navigator.onLine)return offline();
+    try{const r=await api('POST','/api/counts',{...f,cid:'oc'+rid()});LS.set('sayim-lastloc',f.location_id);m.close();location.hash='#/sayim/'+r.count.id}catch(e){if(e.status===0)return offline();formErr(m,e.message)}};
   m.q('[data-ok]').onclick=go;m.q('form').onsubmit=e=>{e.preventDefault();go()};
 }
 
@@ -794,18 +804,41 @@ const ProdCache={bar:new Map(),code:new Map(),at:0,
 /* madde kodu: harf (K, Ş, E, Z, R, B, M…) + rakamlar, ör. M0046369 */
 const isItemCode=s=>/^[A-Za-zÇĞİÖŞÜçğıöşü]{1,3}\d{5,9}$/.test(String(s||'').trim());
 const OPT={get step(){return CD.step},askQty:LS.get('sayim-askqty',false),askNew:LS.get('sayim-asknew',true)};
+/* internetsiz başlatılan sayımlar: önce telefonda açılır, bağlantı gelince sunucuda oluşturulup okutmalar aktarılır */
+const OC={
+  all(){return LS.get('sayim-offcounts',[])||[]},
+  save(a){LS.set('sayim-offcounts',a);if(typeof OFF!=='undefined')OFF.mirror()},
+  get(id){return this.all().find(c=>c.id===id)},
+  realId(id){return (LS.get('sayim-offmap',{})||{})[id]||null},
+  add(f){const cid='oc'+rid();const loc=S.locations.find(l=>l.id===f.location_id)||{};const t=Date.now();
+    const c={id:'off-'+cid,cid,no:'—',name:f.name||`${loc.name||'Sayım'} sayımı · ${new Date(t).toLocaleDateString('tr-TR')}`,location_id:f.location_id,location_name:loc.name||'',note:f.note||'',blind:f.blind?1:0,zones:f.zones||'',
+      status:'acik',created_by:S.me.id,created_by_name:S.me.name,created_at:t,updated_at:t,lines:0,total:0,offline:true};
+    const a=this.all();a.unshift(c);this.save(a);return c},
+  async sync(){let n=0;for(const c of this.all()){
+      const r=await api('POST','/api/counts',{cid:c.cid,location_id:c.location_id,name:c.name,note:c.note,blind:c.blind,zones:c.zones,at:c.created_at});const real=r.count.id;
+      const ok='sayim-q-'+c.id,nk='sayim-q-'+real;const q=[...(LS.get(nk,[])||[]),...(LS.get(ok,[])||[])];if(q.length)LS.set(nk,q);localStorage.removeItem(ok);
+      const map=LS.get('sayim-offmap',{})||{};map[c.id]=real;LS.set('sayim-offmap',map);
+      this.save(this.all().filter(x=>x.id!==c.id));n++;
+      if(CD.id===c.id){CD.id=real;CD.count=r.count;CD.queue=q;history.replaceState(null,'','#/sayim/'+real);S.route=parseRoute();setTitle('Sayım #'+r.count.no);CD.render()}}
+    if(n)softRefresh(['counts','dash']);return n}};
 const CD={
   id:null,count:null,zones:[],zone:'',items:new Map(),queue:[],step:1,filter:'',lastAt:0,pollT:0,flushing:false,v:null,lastScan:null,
   qkey(){return 'sayim-q-'+this.id},
   async open(v,id){
     this.leave();this.v=v;this.id=id;this.items=new Map();this.queue=LS.get(this.qkey(),[]);this.lastScan=null;this.step=1;this.filter='';
     v.innerHTML='<div class="empty">Yükleniyor…</div>';
-    const [d]=await Promise.all([api('GET','/api/counts/'+id),ProdCache.load()]);this.count=d.count;this.zones=d.zones||[];d.items.forEach(i=>this.items.set(i.barcode,i));this.lastAt=d.at;
+    let d;await ProdCache.load();
+    if(id.startsWith('off-')){const oc=OC.get(id);if(!oc){const real=OC.realId(id);if(real){location.replace('#/sayim/'+real);return}throw new ApiErr('Bu sayım bulunamadı',404)}d={count:oc,items:[],zones:[],at:0}}
+    else try{d=await api('GET','/api/counts/'+id)}catch(e){
+      // internet yok ve bu sayımın ayrıntısı telefonda yok: listedeki bilgiden aç, okutmalar telefonda birikir
+      const sum=e.status===0&&countFromCache(id);if(!sum)throw e;d={count:sum,items:[],zones:[],at:0};toast('İnternet yok: okutmalar telefonda saklanıyor')}
+    this.count=d.count;this.zones=d.zones||[];d.items.forEach(i=>this.items.set(i.barcode,i));this.lastAt=d.at;
     this.zone=LS.get('sayim-zone-'+id,'');if(!this.zones.find(z=>z.id===this.zone)){const mine=this.zones.find(z=>z.user_id===S.me.id&&z.status!=='tamam');this.zone=mine?mine.id:''}
     setTitle('Sayım #'+d.count.no);this.render();this.flush();
     this.pollT=setInterval(()=>this.poll(),4000);
   },
   leave(){FS.close(true);clearInterval(this.pollT);this.id=null;this.count=null},
+  isLocal(){return !!this.id&&this.id.startsWith('off-')},
   isOpen(){return this.count&&this.count.status==='acik'},
   render(){const c=this.count,v=this.v,open=this.isOpen();
     v.innerHTML=`<div class="count-head"><div class="info"><div class="small muted"><a href="#/sayimlar">Sayımlar</a> / #${c.no}</div><h1>${esc(c.name)}</h1>
@@ -819,8 +852,9 @@ const CD={
         <div class="last" id="last"><span class="muted small">Okutulan son ürün burada görünür.</span></div>
         <div style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap"><button class="btn sm" id="undo">${ic('undo',16)} Son okutmamı geri al</button><span style="flex:1"></span><span class="pending" id="pending"></span></div>
       </div>`:''}
-      <div class="toolbar ctb" style="margin-top:12px">${can('rapor','sayim_yonet')?`<button class="btn" id="cd-xls">${ic('xls',18)} Excel<span class="lbl-l"> indir</span></button>${c.blind&&open&&!isAdmin()?'':`<button class="btn" id="cd-var">⚖️ Fark<span class="lbl-l"> raporu</span></button>`}<button class="btn" id="cd-mail">${ic('mail',18)} E-posta<span class="lbl-l">yla gönder</span></button>`:''}
-      ${open?`${can('sayim_yonet')?`<button class="btn" id="cd-edit">${ic('edit',18)} Düzenle</button>`:''}<span style="flex:1"></span>${can('sayim_yonet')||c.created_by===S.me.id?`<button class="btn pri" id="cd-close">${ic('check',18)} Sayımı bitir</button>`:''}`:`${isAdmin()?`<button class="btn" id="cd-reopen">Yeniden aç</button><button class="btn bad" id="cd-del">${ic('trash',18)} Sil</button>`:''}`}</div>
+      ${this.isLocal()?`<div class="card pad" style="margin-top:12px;border-color:var(--warn)"><b>📴 Bu sayım telefonda başlatıldı.</b><div class="small muted">İnternet gelince sunucuda oluşturulur ve okutmalar aktarılır. Excel, fark raporu ve bitirme o zaman açılır.</div></div>`:''}
+      <div class="toolbar ctb" style="margin-top:12px">${!this.isLocal()&&can('rapor','sayim_yonet')?`<button class="btn" id="cd-xls">${ic('xls',18)} Excel<span class="lbl-l"> indir</span></button>${c.blind&&open&&!isAdmin()?'':`<button class="btn" id="cd-var">⚖️ Fark<span class="lbl-l"> raporu</span></button>`}<button class="btn" id="cd-mail">${ic('mail',18)} E-posta<span class="lbl-l">yla gönder</span></button>`:''}
+      ${open&&!this.isLocal()?`${can('sayim_yonet')?`<button class="btn" id="cd-edit">${ic('edit',18)} Düzenle</button>`:''}<span style="flex:1"></span>${can('sayim_yonet')||c.created_by===S.me.id?`<button class="btn pri" id="cd-close">${ic('check',18)} Sayımı bitir</button>`:''}`:`${isAdmin()?`<button class="btn" id="cd-reopen">Yeniden aç</button><button class="btn bad" id="cd-del">${ic('trash',18)} Sil</button>`:''}`}</div>
       <div id="zones-card"></div>
       <div class="card"><div style="padding:10px 12px;border-bottom:1px solid var(--line-2);display:flex;gap:8px;align-items:center"><input class="in" id="it-q" placeholder="Listede ara: ürün adı, barkod, madde kodu" value="${esc(this.filter)}"><select class="in" id="it-sort" style="width:auto"><option value="recent">Son okutulan</option><option value="name">Ada göre</option><option value="qty">Miktara göre</option></select></div>
         <div class="list items" id="items"></div></div>`;
@@ -893,7 +927,7 @@ const CD={
   renderLast(){const l=this.lastScan;for(const el of [$('last'),$('fs-last')]){if(!el)continue;if(!l){el.className='last';el.innerHTML='<span class="muted small">Okutulan son ürün burada görünür.</span>';continue}
     el.className='last '+(l.name?'ok':'unk');el.innerHTML=this.lastHtml();const b=el.querySelector('[data-lname]');if(b)b.onclick=()=>{if(FS.on)FS.newProduct(l.barcode,true);else productModal(l.barcode,{edit:true})}}},
   renderPending(){const t=this.queue.length?`${this.queue.length} okutma gönderilmeyi bekliyor`:'';for(const el of [$('pending'),$('fs-pending')])if(el)el.textContent=t},
-  async flush(){if(this.flushing||!this.queue.length||!this.id||!this.isOpen())return;this.flushing=true;const id=this.id;
+  async flush(){if(this.flushing||!this.queue.length||!this.id||!this.isOpen())return;if(this.isLocal()){if(!S.offline&&navigator.onLine)OFF.flushAll();return}this.flushing=true;const id=this.id;
     try{while(this.queue.length&&this.id===id){const batch=this.queue.slice(0,50);const body=q=>({barcode:q.barcode,qty:q.qty,cid:q.cid,name:q.name||undefined,code:q.code||undefined,zone_id:q.zone_id||undefined});
         let r;if(batch.length===1){const q=batch[0];const x=await api('POST',`/api/counts/${id}/scan`,body(q));r={results:[{cid:q.cid,ok:true,item:x.item,product:x.product}]}}
         else r=await api('POST',`/api/counts/${id}/scan-batch`,{scans:batch.map(body)});
@@ -908,7 +942,7 @@ const CD={
     this.flushing=false},
   async undo(){if(this.queue.length){this.queue.pop();LS.set(this.qkey(),this.queue);this.lastScan=null;this.renderLast();this.renderItems();this.renderPending();toast('Son okutma geri alındı');return}
     try{const r=await api('POST',`/api/counts/${this.id}/undo`);if(r.removed)this.items.delete(r.barcode);else if(r.item)this.items.set(r.item.barcode,r.item);this.lastScan=null;this.renderLast();this.renderItems();toast(`Geri alındı: ${r.barcode} (−${fmtN(r.delta)})`)}catch(e){fail(e)}},
-  async poll(){if(!this.id||document.hidden)return;if(S.conn&&Date.now()-S.lastMsg<30000&&Date.now()-(this.lastFull||0)<30000)return;
+  async poll(){if(!this.id||document.hidden||this.isLocal())return;if(S.conn&&Date.now()-S.lastMsg<30000&&Date.now()-(this.lastFull||0)<30000)return;
     try{const d=await api('GET',`/api/counts/${this.id}/changes?since=${this.lastAt}`);this.lastFull=Date.now();this.lastAt=d.at;const ids=new Set(d.ids);
       for(const[bc,i]of this.items)if(!ids.has(i.id))this.items.delete(bc);d.items.forEach(i=>this.items.set(i.barcode,i));
       if(d.zones){this.zones=d.zones;this.renderZones()}
@@ -923,7 +957,9 @@ const CD={
   onProduct(p){ProdCache.put(p);if(!this.id)return;const it=this.items.get(p.barcode);if(it&&(!it.name||!it.code)){it.name=it.name||p.name;it.code=it.code||p.code;this.renderItems()}},
   edit(){const c=this.count;const m=modal({title:'Sayımı düzenle',body:`<form class="form"><label class="f">Sayım adı<input class="in" name="name" value="${esc(c.name)}" required></label><label class="f">Not<textarea class="in" name="note">${esc(c.note||'')}</textarea></label></form>`,actions:`<button class="btn" data-c>Vazgeç</button><button class="btn pri" data-ok>Kaydet</button>`});
     m.q('[data-c]').onclick=()=>m.close();m.q('[data-ok]').onclick=async()=>{try{const r=await api('PATCH','/api/counts/'+c.id,Object.fromEntries(new FormData(m.q('form'))));this.count=r.count;m.close();this.render()}catch(e){formErr(m,e.message)}}},
-  async close(){if(this.queue.length){toast('Önce bekleyen okutmaların gönderilmesini bekleyin',true);this.flush();return}
+  async close(){
+    if(this.isLocal()){if(S.offline||!navigator.onLine)return toast('Bu sayım henüz telefonda. İnternet gelince aktarılır, sonra bitirebilirsiniz.',true);await OFF.flushAll();if(this.isLocal())return toast('Sayım sunucuya aktarılamadı, biraz sonra tekrar deneyin',true)}
+    if(this.queue.length){toast('Önce bekleyen okutmaların gönderilmesini bekleyin',true);this.flush();return}
     const all=this.view().filter(i=>i.qty);const unk=all.filter(i=>!i.name).length;
     const zo=this.zones.filter(z=>z.status!=='tamam');
     if(!await confirmBox('Sayım bitirilsin mi?',`<b>${fmtN(all.length)}</b> çeşit, toplam <b>${fmtN(all.reduce((a,i)=>a+i.qty,0))}</b> adet.${zo.length?`<br><span style="color:var(--warn)">${zo.length} bölge henüz bitmedi: ${esc(zo.slice(0,6).map(z=>z.name).join(', '))}${zo.length>6?'…':''}</span>`:''}${this.count.blind?'<br>Kör sayım: sistem stoğuyla karşılaştırılıp fark raporu çıkarılacak.':''}${unk?`<br><span style="color:var(--warn)">${unk} ürünün adı tanımsız.</span>`:''}<br><span class="muted small">Bitirilen sayım değiştirilemez (yönetici yeniden açabilir).${S.mail.enabled?' Rapor, bildirim adreslerine Excel ekiyle gönderilir.':''}</span>`,'Sayımı bitir'))return;
@@ -984,7 +1020,7 @@ function productModal(bc,{count,edit}={}){const pc=ProdCache.get(bc)||{};const i
 
 /* ---------------- tam ekran okutma (telefon için) ---------------- */
 const FS={on:false,el:null,sc:null,mode:'scan',bar:'',wake:null,
-  open(){if(this.on||!CD.isOpen())return;this.on=true;this.mode='scan';
+  open(){if(this.on||!CD.isOpen())return;this.on=true;this.mode='scan';if(OPT.askNew)setTimeout(()=>{if(this.on)ocrWorker().catch(()=>{})},1500);
     const el=this.el=document.createElement('div');el.className='fs';el.innerHTML=`<div class="fs-in">
       <div class="fs-top"><button class="fs-b" id="fs-x" aria-label="Kapat">${ic('x',22)}</button><div class="fs-t"><b>${esc(CD.count.name)}</b><span id="fs-tot"></span></div><button class="fs-b" id="fs-snap" aria-label="Fotoğrafla oku" title="Fotoğraf çekip oku">📸</button><button class="fs-b" id="fs-zoom" hidden aria-label="Yakınlaştır">2×</button><button class="fs-b" id="fs-torch" hidden aria-label="Fener" aria-pressed="false">${ic('torch',20)}</button></div>
       <div class="fs-cam" id="fs-cam"><video playsinline muted></video><div class="frame"></div><div class="laser"></div><div class="fs-msg" id="fs-msg">Kamera açılıyor…</div></div>
@@ -1056,6 +1092,12 @@ const FS={on:false,el:null,sc:null,mode:'scan',bar:'',wake:null,
     this.st('Etiket okuma hazırlanıyor…',false,true);
     try{await ocrWorker()}catch(_){this.st('Etiket okuma yüklenemedi. Bilgileri elle yazın.',true);$('np-re').hidden=false;return}
     const alive=()=>this.on&&this.mode==='new'&&this.bar===bar&&this.L===tok;
+    try{this.st('Etiketin fotoğrafı çekiliyor…',false,true);const cv=this.sc&&this.sc.photo?await this.sc.photo():null;
+      if(cv&&alive()){let pts=null;try{pts=await zwPts(cv,bar)}catch(_){}const ang=pts?Math.atan2(pts[1].y-pts[0].y,pts[1].x-pts[0].x):0;
+        this.st('Fotoğraftan madde kodu ve ürün adı okunuyor…',false,true);
+        const r=await Promise.race([readLabel({canvas:cv,pts,sure:!!pts,ang},bar),sleep(15000).then(()=>null)]);
+        if(r&&alive()){if(r.code)tok.cv[r.code]=(tok.cv[r.code]||0)+2;if(r.name)tok.nv[r.name]=(tok.nv[r.name]||0)+2;if(r.price)tok.pv[r.price]=(tok.pv[r.price]||0)+2;this.fill(tok);
+          if(r.code&&r.name){this.done(tok,true);return}if(r.code||r.name)tok.hitN=1}}}catch(_){}
     while(alive()){const shot=await liveShot(this.sc,bar);if(!alive())return;if(!shot){await sleep(200);continue}
       tok.n++;this.st(`Etiket okunuyor${tok.n>1?' ('+tok.n+'. deneme)':''}… Etiketi sabit ve düz tutun.`,false,true);
       let r=null;try{r=await readLabel(shot,bar)}catch(_){r=null}if(!alive())return;
@@ -1189,7 +1231,8 @@ const OFF={
         this.dq=this.dq.filter(d=>!done.has(d.cid));this.saveDq();if(sent)softRefresh(['deliver','stock','dash','dhist'])}
       if(this.rq.length){const r=await api('POST','/api/receipts/batch',{receipts:this.rq.slice(0,100)});const done=new Set();
         for(const x of r.results){done.add(x.cid);if(x.ok)sent++;else toast('Mal kabul aktarılamadı: '+x.error,true)}this.rq=this.rq.filter(d=>!done.has(d.cid));this.saveDq();softRefresh(['receive','stock','dash'])}
-      for(const k of this.scanKeys()){const id=k.slice(8);if(CD.id===id){await CD.flush();continue}
+      if(OC.all().length)sent+=await OC.sync();
+      for(const k of this.scanKeys()){const id=k.slice(8);if(id.startsWith('off-'))continue;if(CD.id===id){await CD.flush();continue}
         const q=LS.get(k,[]);if(!q.length){localStorage.removeItem(k);continue}
         try{const r=await api('POST',`/api/counts/${id}/scan-batch`,{scans:q.slice(0,500).map(x=>({barcode:x.barcode,qty:x.qty,cid:x.cid,name:x.name||undefined,code:x.code||undefined,zone_id:x.zone_id||undefined}))});
           const done=new Set(r.results.map(x=>x.cid));const rest=LS.get(k,[]).filter(x=>!done.has(x.cid));sent+=done.size;if(rest.length)LS.set(k,rest);else localStorage.removeItem(k)}
