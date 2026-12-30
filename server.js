@@ -508,19 +508,20 @@ async function parseStockImport(buf, defLoc) {
   }
   return { groups, problems, dupRows, hasLocCol: map.loc !== undefined };
 }
-app.post('/api/admin/stock-import', wrap(auth), isAdmin, express.raw({ type: () => true, limit: '20mb' }), wrap(async (req, res) => {
-  const defLoc = req.query.location ? await one('SELECT * FROM locations WHERE id = ?', String(req.query.location)) : null;
-  const { groups, problems, dupRows } = await parseStockImport(req.body, defLoc ? defLoc.name : '');
+async function stockImport(user, buf, { location, dry, name } = {}) {
+  const req = { user, query: { name } };
+  const defLoc = location ? await one('SELECT * FROM locations WHERE id = ?', String(location)) : null;
+  const { groups, problems, dupRows } = await parseStockImport(buf, defLoc ? defLoc.name : '');
   const locs = []; let total = 0, rowsN = 0, newProducts = 0;
   for (const [name, g] of groups) {
     const ex = name ? (await all('SELECT * FROM locations')).find(l => trUpper(l.name).trim() === trUpper(name).trim()) : defLoc;
     let qty = 0; for (const it of g.values()) { qty += it.qty; if (!await one('SELECT 1 x FROM products WHERE barcode = ?', it.barcode)) newProducts++; }
     locs.push({ name: name || (defLoc ? defLoc.name : ''), exists: !!ex, location_id: ex ? ex.id : null, rows: g.size, qty: round3(qty) }); total += qty; rowsN += g.size;
   }
-  if (!rowsN) return res.status(400).json({ error: 'Dosyada aktarılacak ürün bulunamadı', problems });
-  if (locs.some(l => !l.name)) return res.status(400).json({ error: 'Dosyada lokasyon sütunu yok: aktarılacak lokasyonu seçin', needLocation: true });
+  if (!rowsN) throw Object.assign(new Error('Dosyada aktarılacak ürün bulunamadı'), { status: 400 });
+  if (locs.some(l => !l.name)) { const first = await one('SELECT * FROM locations WHERE active = 1 ORDER BY created_at LIMIT 1'); if (!first) throw Object.assign(new Error('Dosyada lokasyon sütunu yok: önce bir lokasyon açın ya da aktarılacak lokasyonu seçin'), { status: 400 }); return stockImport(user, buf, { location: first.id, dry, name }); }
   const summary = { rows: rowsN, totalQty: round3(total), newProducts, locations: locs, dupRows, problems: problems.slice(0, 50), problemCount: problems.length };
-  if (req.query.dry === '1') return res.json({ dry: true, ...summary });
+  if (dry) return { dry: true, ...summary };
   const t = now(); const created = [];
   await tx(async () => {
     for (const [name, g] of groups) {
@@ -539,19 +540,33 @@ app.post('/api/admin/stock-import', wrap(auth), isAdmin, express.raw({ type: () 
     }
   });
   broadcast({ type: 'products' }); broadcast({ type: 'locations' });
-  res.json({ ok: true, ...summary, counts: created });
+  return { ok: true, ...summary, counts: created };
+}
+app.post('/api/admin/stock-import', wrap(auth), isAdmin, express.raw({ type: () => true, limit: '20mb' }), wrap(async (req, res) => {
+  try { res.json(await stockImport(req.user, req.body, { location: req.query.location, dry: req.query.dry === '1', name: req.query.name })); }
+  catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 }));
 app.post('/api/products/import', wrap(auth), need('katalog'), express.raw({ type: () => true, limit: '15mb' }), wrap(async (req, res) => {
   let rows;
   try { const wb = XLSX.read(req.body, { type: 'buffer' }); rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }); }
   catch { return res.status(400).json({ error: 'Dosya okunamadı. Excel (.xlsx, .xls) veya CSV yükleyin.' }); }
-  let hi = rows.findIndex(r => r.some(c => HEAD.barcode.test(String(c).trim().toLocaleLowerCase('tr-TR'))));
-  if (hi < 0) return res.status(400).json({ error: 'Başlık satırında "Barkod" sütunu bulunamadı.' });
+  const lowc = c => String(c).trim().toLocaleLowerCase('tr-TR');
+  let hi = rows.findIndex(r => r.some(c => HEAD.barcode.test(lowc(c)) || HEAD.code.test(lowc(c))));
+  if (hi < 0) return res.status(400).json({ error: 'Başlık satırında "Barkod" ya da "Madde Kodu / Ürün Kodu" sütunu bulunamadı.' });
+  // adet sütunu da varsa ürünler adetleriyle stoğa aktarılır (yönetici)
+  if (rows[hi].some(c => IMP_HEAD.qty.test(lowc(c)))) {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Dosyada adet sütunu var: adetli aktarımı yalnızca yönetici yapabilir.' });
+    try { const r = await stockImport(req.user, req.body, {}); return res.json({ added: r.newProducts, updated: r.rows - r.newProducts, skipped: r.problemCount, stock: r }); }
+    catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+  }
   const map = {}; rows[hi].forEach((c, i) => { const h = String(c).trim().toLocaleLowerCase('tr-TR'); for (const k in HEAD) if (map[k] === undefined && HEAD[k].test(h)) map[k] = i; });
   let added = 0, updated = 0, skipped = 0;
   await tx(async () => {
     for (const r of rows.slice(hi + 1)) {
-      const bc = normCode(r[map.barcode]); if (!bc) { skipped++; continue; }
+      let bc = map.barcode !== undefined ? normCode(r[map.barcode]) : '';
+      const cd = map.code !== undefined ? trUpper(normCode(r[map.code])) : '';
+      if (!bc && cd) { const p = await one('SELECT barcode FROM products WHERE upper(code) = ?', cd); bc = p ? p.barcode : cd; } // barkodsuz ürün madde koduyla açılır
+      if (!bc) { skipped++; continue; }
       const ex = await one('SELECT 1 x FROM products WHERE barcode = ?', bc);
       await upsertProduct({ barcode: bc, name: r[map.name], code: r[map.code], unit: r[map.unit], category: r[map.category], price: map.price !== undefined ? r[map.price] : undefined }, true);
       ex ? updated++ : added++;
