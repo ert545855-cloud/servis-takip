@@ -64,7 +64,7 @@ function fileDay(ms) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Euro
 const slug = s => String(s || '').toLocaleLowerCase('tr-TR').replace(/[çğıöşü]/g, c => ({ ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u' }[c])).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'sayim';
 
 /* ayarlar */
-const SETTING_DEFAULTS = { appName: APP_NAME_DEFAULT, notifyEmails: '', mailOnTicket: '1', mailOnTicketStatus: '1', mailOnCountClose: '1', dailyReport: '1', dailyReportHour: '0', lastDailyReport: '' };
+const SETTING_DEFAULTS = { appName: APP_NAME_DEFAULT, notifyEmails: '', mailOnTicket: '1', mailOnTicketStatus: '1', mailOnCountClose: '1', dailyReport: '1', dailyReportHour: '0', lastDailyReport: '', mailWeeklyTickets: '1' };
 let SETTINGS_CACHE = { ...SETTING_DEFAULTS };
 async function loadSettings() { const s = { ...SETTING_DEFAULTS }; for (const r of await all('SELECT `key`, value FROM settings')) s[r.key] = r.value; SETTINGS_CACHE = s; return s; }
 function getSettings() { return { ...SETTINGS_CACHE }; }
@@ -807,12 +807,14 @@ const T_KIND = { ariza: 'Arıza', talep: 'Talep' };
 const T_STATUS = { acik: 'Açık', islemde: 'İşlemde', beklemede: 'Beklemede', tamamlandi: 'Tamamlandı', iptal: 'İptal' };
 const T_PRIO = { dusuk: 'Düşük', normal: 'Normal', yuksek: 'Yüksek', acil: 'Acil' };
 async function ticketRows(where = '', ...p) {
-  return await all(`SELECT t.*, l.name location_name, cu.name created_by_name, au.name assigned_name,
+  return (await all(`SELECT t.*, (SELECT d.no FROM deliveries d WHERE d.id = t.delivery_id) delivery_no, l.name location_name, cu.name created_by_name, au.name assigned_name,
     (SELECT COUNT(*) FROM files f WHERE f.ticket_id = t.id) files, (SELECT COUNT(*) FROM ticket_events e WHERE e.ticket_id = t.id AND e.kind = 'comment') comments
     FROM tickets t LEFT JOIN locations l ON l.id = t.location_id LEFT JOIN users cu ON cu.id = t.created_by LEFT JOIN users au ON au.id = t.assigned_to ${where}
-    ORDER BY CASE t.status WHEN 'acik' THEN 0 WHEN 'islemde' THEN 1 WHEN 'beklemede' THEN 2 ELSE 3 END, CASE t.priority WHEN 'acil' THEN 0 WHEN 'yuksek' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, t.created_at DESC`, ...p);
+    ORDER BY CASE t.status WHEN 'acik' THEN 0 WHEN 'islemde' THEN 1 WHEN 'beklemede' THEN 2 ELSE 3 END, CASE t.priority WHEN 'acil' THEN 0 WHEN 'yuksek' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, t.created_at DESC`, ...p)).map(t => ({ ...t, code: tCode(t) }));
 }
 const ticketOut = async id => (await ticketRows('WHERE t.id = ?', id))[0] || null;
+const tCode = t => `${t.kind === 'ariza' ? 'ARZ' : 'TLP'}-${String(t.no).padStart(5, '0')}`;
+const parseTCode = c => { const m = String(c || '').trim().toUpperCase().match(/^(ARZ|TLP)[-\s]?0*(\d{1,9})$/); return m ? { kind: m[1] === 'ARZ' ? 'ariza' : 'talep', no: Number(m[2]) } : null; };
 const tLabel = t => `${T_KIND[t.kind]} #${t.no}`;
 function ticketMailRows(t) {
   return kv([['Kayıt', tLabel(t)], ['Başlık', t.title], ['Durum', T_STATUS[t.status]], ['Öncelik', T_PRIO[t.priority]], ['Lokasyon', t.location_name || ''],
@@ -821,6 +823,11 @@ function ticketMailRows(t) {
 }
 const ticketCta = t => (baseUrl() ? { url: `${baseUrl()}/#/kayit/${t.id}`, label: 'Kaydı aç' } : null);
 async function userEmail(id) { const u = id && await one('SELECT email, active FROM users WHERE id = ?', id); return u && u.active && u.email ? u.email : null; }
+app.get('/api/tickets/code/:code', wrap(auth), need('teslim', 'ariza'), wrap(async (req, res) => {
+  const c = parseTCode(req.params.code); if (!c) return res.status(400).json({ error: 'Arıza kodu geçersiz (örn. ARZ-00012)' });
+  const t = (await ticketRows('WHERE t.kind = ? AND t.no = ?', c.kind, c.no))[0]; if (!t) return res.status(404).json({ error: `${req.params.code.toUpperCase()} kodlu kayıt bulunamadı` });
+  res.json({ ticket: t });
+}));
 app.get('/api/tickets', wrap(auth), need('ariza'), wrap(async (req, res) => {
   const w = []; const p = [];
   if (T_KIND[req.query.kind]) { w.push('t.kind = ?'); p.push(req.query.kind); }
@@ -838,9 +845,10 @@ app.post('/api/tickets', json('50kb'), wrap(auth), need('ariza'), wrap(async (re
   const id = newId(); const t = now(); const no = (await one('SELECT COALESCE(MAX(no), 0) + 1 n FROM tickets WHERE kind = ?', kind)).n;
   let pname = str(b.product_name, 200); const bc = normCode(b.barcode);
   if (bc && !pname) { const p = await one('SELECT name FROM products WHERE barcode = ?', bc); if (p) pname = p.name; }
-  await run(`INSERT INTO tickets(id, no, kind, title, description, location_id, barcode, product_name, qty, priority, status, created_by, assigned_to, created_at, updated_at)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, no, kind, title, str(b.description, 5000) || null, loc ? loc.id : null, bc || null, pname || null,
-  b.qty !== undefined && b.qty !== '' && b.qty !== null ? num(b.qty, null) : null, T_PRIO[b.priority] ? b.priority : 'normal', 'acik', req.user.id, assignee ? assignee.id : null, t, t);
+  await run(`INSERT INTO tickets(id, no, kind, title, description, location_id, barcode, product_name, qty, priority, status, created_by, assigned_to, created_at, updated_at, customer_name, customer_phone)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, no, kind, title, str(b.description, 5000) || null, loc ? loc.id : null, bc || null, pname || null,
+  b.qty !== undefined && b.qty !== '' && b.qty !== null ? num(b.qty, null) : null, T_PRIO[b.priority] ? b.priority : 'normal', 'acik', req.user.id, assignee ? assignee.id : null, t, t,
+  str(b.customer_name, 120) || null, str(b.customer_phone, 30) || null);
   await run('INSERT INTO ticket_events(ticket_id, user_id, kind, text, at) VALUES(?,?,?,?,?)', id, req.user.id, 'create', null, t);
   const tk = await ticketOut(id); broadcast({ type: 'ticket', ticket: tk });
   res.json({ ticket: tk });
@@ -863,6 +871,7 @@ app.patch('/api/tickets/:id', json('50kb'), wrap(auth), need('ariza'), wrap(asyn
   if (b.assigned_to !== undefined && (b.assigned_to || null) !== old.assigned_to) {
     const a = b.assigned_to ? await one('SELECT * FROM users WHERE id = ? AND active = 1', b.assigned_to) : null; upd.assigned_to = a ? a.id : null; evs.push(['change', a ? `Sorumlu: ${a.name}` : 'Sorumlu kaldırıldı']);
   }
+  for (const k of ['customer_name', 'customer_phone']) if (b[k] !== undefined) upd[k] = str(b[k], 120) || null;
   for (const k of ['title', 'description', 'product_name']) if (b[k] !== undefined) { const v = str(b[k], k === 'description' ? 5000 : 200); if (k === 'title' && !v) return res.status(400).json({ error: 'Başlık boş olamaz' }); if ((v || null) !== old[k]) { upd[k] = v || null; } }
   if (b.barcode !== undefined) upd.barcode = normCode(b.barcode) || null;
   if (b.qty !== undefined) upd.qty = b.qty === '' || b.qty === null ? null : num(b.qty, null);
@@ -917,6 +926,71 @@ app.delete('/api/files/:id', wrap(auth), wrap(async (req, res) => {
   if (f.created_by !== req.user.id && req.user.role !== 'admin') return res.status(403).json({ error: 'Yalnızca ekleyen kişi veya yönetici silebilir' });
   await run('DELETE FROM files WHERE id = ?', f.id); broadcast({ type: 'ticket', ticket: await ticketOut(f.ticket_id) }); res.json({ ok: true });
 }));
+/* ---- haftalık arıza / talep raporu (pazartesi 00:00 – pazar 24:00, İstanbul) ---- */
+function weekStart(ms) { const day = fileDay(ms); const d0 = Date.parse(day + 'T00:00:00+03:00'); const wd = (new Date(d0 + 3 * 3600e3).getUTCDay() + 6) % 7; return d0 - wd * 864e5; }
+const hours = ms => Math.round(ms / 36e5 * 10) / 10;
+async function ticketWeek(from, to, kind) {
+  const kw = T_KIND[kind] ? ' AND t.kind = ?' : ''; const kp = T_KIND[kind] ? [kind] : [];
+  const opened = await ticketRows('WHERE t.created_at >= ? AND t.created_at < ?' + kw, from, to, ...kp);
+  const closed = await ticketRows("WHERE t.closed_at >= ? AND t.closed_at < ? AND t.status IN ('tamamlandi','iptal')" + kw, from, to, ...kp);
+  const openNow = await ticketRows("WHERE t.status IN ('acik','islemde','beklemede') AND t.created_at < ?" + kw, to, ...kp);
+  const done = closed.filter(t => t.status === 'tamamlandi');
+  const res = done.map(t => t.closed_at - t.created_at).filter(x => x >= 0).sort((a, b) => a - b);
+  const group = (key, name) => { const m = new Map(); const add = (t, f) => { const k = t[key] || ''; const r = m.get(k) || { name: name(t) || '—', opened: 0, closed: 0, open: 0 }; r[f]++; m.set(k, r); };
+    opened.forEach(t => add(t, 'opened')); closed.forEach(t => add(t, 'closed')); openNow.forEach(t => add(t, 'open'));
+    return [...m.values()].sort((a, b) => b.opened + b.open - (a.opened + a.open)); };
+  const days = []; for (let i = 0; i < 7; i++) { const a = from + i * 864e5, b = a + 864e5; days.push({ day: fileDay(a), opened: opened.filter(t => t.created_at >= a && t.created_at < b).length, closed: closed.filter(t => t.closed_at >= a && t.closed_at < b).length }); }
+  const prod = new Map(); for (const t of opened) { if (t.kind !== 'ariza') continue; const k = t.barcode || t.product_name; if (!k) continue; const r = prod.get(k) || { name: t.product_name || t.barcode, barcode: t.barcode || '', n: 0 }; r.n++; prod.set(k, r); }
+  const t0 = now();
+  return {
+    from, to, kind: kind || '',
+    totals: { opened: opened.length, openedAriza: opened.filter(t => t.kind === 'ariza').length, openedTalep: opened.filter(t => t.kind === 'talep').length,
+      closed: done.length, cancelled: closed.length - done.length, delivered: closed.filter(t => t.delivered_at >= from && t.delivered_at < to).length,
+      openNow: openNow.length, overdue: openNow.filter(t => t0 - t.created_at > 7 * 864e5).length, urgent: openNow.filter(t => ['acil', 'yuksek'].includes(t.priority)).length,
+      avgHours: res.length ? hours(res.reduce((a, b) => a + b, 0) / res.length) : null, medianHours: res.length ? hours(res[Math.floor(res.length / 2)]) : null },
+    days, byLocation: group('location_id', t => t.location_name), byAssignee: group('assigned_to', t => t.assigned_name || 'Atanmadı'),
+    byPriority: Object.keys(T_PRIO).map(k => ({ name: T_PRIO[k], opened: opened.filter(t => t.priority === k).length, open: openNow.filter(t => t.priority === k).length })),
+    topProducts: [...prod.values()].sort((a, b) => b.n - a.n).slice(0, 10),
+    opened, closed, oldest: openNow.slice().sort((a, b) => a.created_at - b.created_at).slice(0, 30),
+  };
+}
+function weekRange(q) { const f = Number(q.from); const from = f > 0 ? weekStart(f) : weekStart(now()); return { from, to: from + 7 * 864e5 }; }
+app.get('/api/ticket-week', wrap(auth), need('ariza', 'rapor'), wrap(async (req, res) => { const { from, to } = weekRange(req.query); res.json(await ticketWeek(from, to, req.query.kind)); }));
+async function ticketWeekXlsx(w) {
+  const wb = XLSX.utils.book_new(); const T = w.totals; const per = `${trDayOf(w.from)} – ${trDayOf(w.to - 1)}`;
+  XLSX.utils.book_append_sheet(wb, sheet([[`${appName()} · Haftalık arıza ve talep raporu`], [per], [],
+    ['Açılan kayıt', T.opened], ['  Arıza', T.openedAriza], ['  Talep', T.openedTalep], ['Tamamlanan', T.closed], ['  Müşteriye teslim edilen', T.delivered], ['İptal', T.cancelled],
+    ['Hafta sonunda açık', T.openNow], ['  7 günden eski', T.overdue], ['  Acil / yüksek öncelikli', T.urgent], ['Ortalama çözüm süresi (saat)', T.avgHours ?? ''], ['Ortanca çözüm süresi (saat)', T.medianHours ?? ''], [],
+    ['Gün', 'Açılan', 'Kapanan'], ...w.days.map(d => [d.day.split('-').reverse().join('.'), d.opened, d.closed]), [],
+    ['Lokasyon', 'Açılan', 'Kapanan', 'Açık'], ...w.byLocation.map(r => [r.name, r.opened, r.closed, r.open]), [],
+    ['Sorumlu', 'Açılan', 'Kapanan', 'Açık'], ...w.byAssignee.map(r => [r.name, r.opened, r.closed, r.open]), [],
+    ['En çok arıza veren ürün', 'Barkod', 'Kayıt'], ...w.topProducts.map(r => [r.name, r.barcode, r.n])], [34, 16, 12, 10]), 'Özet');
+  const rows = list => list.map(t => [t.code, T_KIND[t.kind], t.title, T_STATUS[t.status], T_PRIO[t.priority], t.location_name || '', t.product_name || '', t.barcode || '', t.customer_name || '', t.customer_phone || '', t.created_by_name || '', t.assigned_name || '', trTime(t.created_at), trTime(t.closed_at), t.closed_at ? hours(t.closed_at - t.created_at) : hours(now() - t.created_at), t.delivery_no ? 'Teslim #' + t.delivery_no : '']);
+  const head = ['Kod', 'Tür', 'Başlık', 'Durum', 'Öncelik', 'Lokasyon', 'Ürün', 'Barkod', 'Müşteri', 'Telefon', 'Açan', 'Sorumlu', 'Açılış', 'Kapanış', 'Süre (saat)', 'Teslim'];
+  const wid = [11, 7, 34, 11, 9, 18, 28, 15, 18, 13, 15, 15, 17, 17, 10, 11];
+  XLSX.utils.book_append_sheet(wb, sheet([head, ...rows(w.opened)], wid), 'Bu hafta açılan');
+  XLSX.utils.book_append_sheet(wb, sheet([head, ...rows(w.closed)], wid), 'Bu hafta kapanan');
+  XLSX.utils.book_append_sheet(wb, sheet([head, ...rows(w.oldest)], wid), 'Açık kalanlar');
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+}
+function trDayOf(ms) { return fileDay(ms).split('-').reverse().join('.'); }
+app.get('/api/excel/tickets/weekly', wrap(auth), need('ariza', 'rapor'), wrap(async (req, res) => {
+  const { from, to } = weekRange(req.query); sendXlsx(res, await ticketWeekXlsx(await ticketWeek(from, to, req.query.kind)), `ariza-haftalik-${fileDay(from)}.xlsx`);
+}));
+/* her pazartesi 08:30: geçen haftanın raporu bildirim listesine (e-posta açıksa) */
+let weekMailBusy = false;
+setInterval(async () => {
+  if (weekMailBusy || !mailEnabled() || getSettings().mailWeeklyTickets === '0' || !notifyList().length) return;
+  try {
+    const t = now(); const ws = weekStart(t); if (t - ws < 8.5 * 36e5) return; const prev = ws - 7 * 864e5;
+    if (getSettings().weeklyTicketsSent === String(prev)) return;
+    weekMailBusy = true; const w = await ticketWeek(prev, ws); const T = w.totals;
+    const html = mailLayout('Haftalık arıza ve talep raporu', kv([['Dönem', `${trDayOf(prev)} – ${trDayOf(ws - 1)}`], ['Açılan', `${T.opened} (${T.openedAriza} arıza, ${T.openedTalep} talep)`], ['Tamamlanan', T.closed], ['Müşteriye teslim', T.delivered], ['Hâlâ açık', `${T.openNow}${T.overdue ? ` (${T.overdue} tanesi 7 günden eski)` : ''}`], ['Ortalama çözüm', T.avgHours != null ? T.avgHours + ' saat' : '—']]) + '<p>Ayrıntılar ekteki Excel dosyasında.</p>', baseUrl() ? { url: baseUrl() + '/#/kayitlar/rapor', label: 'Raporu aç' } : null);
+    const m = await sendMail({ to: notifyList(), subject: `${appName()} · haftalık arıza raporu ${trDayOf(prev)} · ${T.opened} açılan, ${T.closed} tamamlanan, ${T.openNow} açık`, html, text: `Haftalık arıza raporu: ${T.opened} açılan, ${T.closed} tamamlanan, ${T.openNow} açık.`,
+      attachments: [{ filename: `ariza-haftalik-${fileDay(prev)}.xlsx`, content: await ticketWeekXlsx(w), contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }] });
+    if (m && m.ok) await setSetting('weeklyTicketsSent', String(prev));
+  } catch (e) { console.warn('Haftalık rapor', e.message); } finally { weekMailBusy = false; }
+}, 5 * 60e3).unref();
 app.get('/api/excel/tickets', wrap(auth), need('ariza', 'rapor'), wrap(async (req, res) => {
   const rows = await ticketRows(T_KIND[req.query.kind] ? 'WHERE t.kind = ?' : '', ...(T_KIND[req.query.kind] ? [req.query.kind] : []));
   const wb = XLSX.utils.book_new();
@@ -1002,8 +1076,10 @@ app.get('/api/stock', wrap(auth), need('rapor'), wrap(async (req, res) => {
   res.json({ location: { id: loc.id, name: loc.name }, ...await stockRows(loc.id), at: now() });
 }));
 async function deliveryRows(where = '', ...p) {
-  return await all(`SELECT d.*, l.name location_name, u.name user_name, (SELECT COUNT(*) FROM delivery_items i WHERE i.delivery_id = d.id) \`lines\`,
-    (SELECT COALESCE(SUM(qty),0) FROM delivery_items i WHERE i.delivery_id = d.id) total FROM deliveries d LEFT JOIN locations l ON l.id = d.location_id LEFT JOIN users u ON u.id = d.user_id ${where} ORDER BY d.at DESC`, ...p);
+  return (await all(`SELECT d.*, l.name location_name, u.name user_name, (SELECT COUNT(*) FROM delivery_items i WHERE i.delivery_id = d.id) \`lines\`,
+    (SELECT COALESCE(SUM(qty),0) FROM delivery_items i WHERE i.delivery_id = d.id) total, tk.kind tkind, tk.no tno, tk.title ticket_title
+    FROM deliveries d LEFT JOIN locations l ON l.id = d.location_id LEFT JOIN users u ON u.id = d.user_id LEFT JOIN tickets tk ON tk.id = d.ticket_id ${where} ORDER BY d.at DESC`, ...p))
+    .map(d => ({ ...d, ticket_code: d.tno ? tCode({ kind: d.tkind, no: d.tno }) : null }));
 }
 const deliveryOut = async id => { const d = (await deliveryRows('WHERE d.id = ?', id))[0]; if (!d) return null; d.items = await all('SELECT i.barcode, i.code, i.name, i.qty, l.name location_name FROM delivery_items i LEFT JOIN locations l ON l.id = i.location_id WHERE i.delivery_id = ? ORDER BY i.id', id); return d; };
 /* elden teslim: aynı cid ikinci kez gelirse (çevrimdışı tekrar gönderim) yeni kayıt açılmaz */
@@ -1022,6 +1098,11 @@ async function createDelivery(user, b) {
     const cur = merged.get(bc) || { barcode: bc, qty: 0, name: str(it.name, 200), code: str(it.code, 60) }; cur.qty = round3(cur.qty + q); merged.set(bc, cur);
   }
   if (!merged.size) throw Object.assign(new Error('Teslim edilecek ürün yok'), { status: 400 });
+  // arıza koduyla teslim: kayıt bir kez teslim edilir
+  const tk = b.ticket_id && validId(b.ticket_id) ? await one('SELECT * FROM tickets WHERE id = ?', b.ticket_id) : null;
+  if (b.ticket_id && !tk) throw Object.assign(new Error('Arıza kaydı bulunamadı'), { status: 404 });
+  if (tk && tk.delivery_id) { const dd = await one('SELECT no FROM deliveries WHERE id = ?', tk.delivery_id); throw Object.assign(new Error(`${tCode(tk)} daha önce teslim edildi${dd ? ' (Teslim #' + dd.no + ')' : ''}`), { status: 409 }); }
+  const nostock = b.nostock ? 1 : 0;
   const t = now(); let at = Math.round(num(b.at, t));
   if (!(at > t - 30 * 864e5 && at < t + 5 * 60e3)) at = t; // cihaz saati makul değilse sunucu saati
   const offline = at < t - 2 * 60e3 ? 1 : 0; // 2 dakikadan eski: telefonda bekleyip sonradan aktarılmış
@@ -1029,27 +1110,31 @@ async function createDelivery(user, b) {
     const id = newId(); const no = (await one('SELECT COALESCE(MAX(no), 0) + 1 n FROM deliveries')).n;
     for (const it of merged.values()) it.loc = await resolveLoc(user, it.barcode);
     const locs = [...new Set([...merged.values()].map(it => it.loc))];
-    await run('INSERT INTO deliveries(id, no, cid, location_id, customer, phone, note, status, user_id, at, synced_at, offline) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-      id, no, cid, locs.length === 1 ? locs[0] : null, str(b.customer, 120) || null, str(b.phone, 30) || null, str(b.note, 500) || null, 'tamam', user.id, at, t, offline);
+    await run('INSERT INTO deliveries(id, no, cid, location_id, customer, phone, note, status, user_id, at, synced_at, offline, ticket_id, nostock) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      id, no, cid, locs.length === 1 ? locs[0] : null, str(b.customer, 120) || (tk && tk.customer_name) || null, str(b.phone, 30) || (tk && tk.customer_phone) || null, str(b.note, 500) || null, 'tamam', user.id, at, t, offline, tk ? tk.id : null, nostock);
     for (const it of merged.values()) {
       const p = await one('SELECT name, code, price FROM products WHERE barcode = ?', it.barcode) || {};
       if (!p.name && it.name) await upsertProduct({ barcode: it.barcode, name: it.name, code: it.code }, false);
       await run('INSERT INTO delivery_items(delivery_id, barcode, code, name, qty, location_id, price) VALUES(?,?,?,?,?,?,?)', id, it.barcode, p.code || it.code || null, p.name || it.name || '', it.qty, it.loc, p.price ?? null);
-      // elden teslim stoğu yalnızca azaltır
-      await run('INSERT INTO stock_moves(location_id, barcode, qty, kind, ref_id, user_id, at, created_at) VALUES(?,?,?,?,?,?,?,?)', it.loc, it.barcode, -it.qty, 'elden_teslim', id, user.id, at, t);
+      // elden teslim stoğu yalnızca azaltır (müşterinin kendi ürünü iade ediliyorsa stoğa dokunulmaz)
+      if (!nostock) await run('INSERT INTO stock_moves(location_id, barcode, qty, kind, ref_id, user_id, at, created_at) VALUES(?,?,?,?,?,?,?,?)', it.loc, it.barcode, -it.qty, 'elden_teslim', id, user.id, at, t);
     }
-    return { delivery: await deliveryOut(id) };
+    if (tk) {
+      await run("UPDATE tickets SET delivery_id = ?, delivered_at = ?, status = 'tamamlandi', closed_at = COALESCE(closed_at, ?), updated_at = ? WHERE id = ?", id, at, at, t, tk.id);
+      await run('INSERT INTO ticket_events(ticket_id, user_id, kind, text, at) VALUES(?,?,?,?,?)', tk.id, user.id, 'status', `Müşteriye teslim edildi · Teslim #${no}${b.customer || tk.customer_name ? ' · teslim alan: ' + (str(b.customer, 120) || tk.customer_name) : ''}`, t);
+    }
+    return { delivery: await deliveryOut(id), ticket: tk ? await ticketOut(tk.id) : null };
   });
 }
 app.post('/api/deliveries', json('300kb'), wrap(auth), need('teslim'), wrap(async (req, res) => {
-  try { const r = await createDelivery(req.user, req.body); if (!r.dup) broadcast({ type: 'delivery', delivery: r.delivery }); res.json(r); }
+  try { const r = await createDelivery(req.user, req.body); if (!r.dup) { broadcast({ type: 'delivery', delivery: r.delivery }); if (r.ticket) broadcast({ type: 'ticket', ticket: r.ticket }); } res.json(r); }
   catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 }));
 /* çevrimdışı biriken teslimler toplu */
 app.post('/api/deliveries/batch', json('2mb'), wrap(auth), need('teslim'), wrap(async (req, res) => {
   const out = [];
   for (const b of Array.isArray(req.body.deliveries) ? req.body.deliveries.slice(0, 300) : []) {
-    try { const r = await createDelivery(req.user, b); out.push({ cid: b.cid, ok: true, id: r.delivery.id, no: r.delivery.no }); if (!r.dup) broadcast({ type: 'delivery', delivery: r.delivery }); }
+    try { const r = await createDelivery(req.user, b); out.push({ cid: b.cid, ok: true, id: r.delivery.id, no: r.delivery.no }); if (!r.dup) { broadcast({ type: 'delivery', delivery: r.delivery }); if (r.ticket) broadcast({ type: 'ticket', ticket: r.ticket }); } }
     catch (e) { out.push({ cid: b.cid, ok: false, error: e.message }); }
   }
   res.json({ results: out });
@@ -1076,7 +1161,7 @@ async function deliverySummary(w, p) {
     GROUP BY u.id, i.barcode ORDER BY u.name COLLATE NOCASE, qty DESC`, ...p)).map(r => ({ ...r, qty: round3(r.qty), amount: round3(r.amount || 0) }));
 }
 app.get('/api/deliveries/summary', wrap(auth), wrap(async (req, res) => { const [w, p] = deliveryFilter(req); res.json({ rows: await deliverySummary(w, p) }); }));
-app.get('/api/deliveries/:id', wrap(auth), wrap(async (req, res) => { const d = await deliveryOut(req.params.id); if (!d || (!can(req.user, 'rapor') && d.user_id !== req.user.id)) return res.status(404).json({ error: 'Teslim bulunamadı' }); res.json({ delivery: d }); }));
+app.get('/api/deliveries/:id', wrap(auth), wrap(async (req, res) => { const d = await deliveryOut(req.params.id); if (!d || (!can(req.user, 'rapor') && d.user_id !== req.user.id && !(d.ticket_id && can(req.user, 'ariza')))) return res.status(404).json({ error: 'Teslim bulunamadı' }); res.json({ delivery: d }); }));
 async function deliveriesSheet(rows) {
   const lines = [['Teslim No', 'Tarih', 'Teslim Eden', 'Madde Kodu', 'Ürün', 'Barkod', 'Miktar', 'Fiyat', 'Tutar (TL)', 'Düşülen Lokasyon', 'Müşteri', 'Telefon', 'Not', 'Aktarım']];
   for (const d of rows) for (const i of await all('SELECT i.*, l.name lname FROM delivery_items i LEFT JOIN locations l ON l.id = COALESCE(i.location_id, ?) WHERE i.delivery_id = ? ORDER BY i.id', d.location_id, d.id))
@@ -1123,7 +1208,7 @@ app.put('/api/settings', json('20kb'), wrap(auth), isAdmin, wrap(async (req, res
     const bad = list.filter(e => !validEmail(e)); if (bad.length) return res.status(400).json({ error: 'Geçersiz adres: ' + bad.join(', ') });
     await setSetting('notifyEmails', list.join(', '));
   }
-  for (const k of ['mailOnTicket', 'mailOnTicketStatus', 'mailOnCountClose', 'dailyReport']) if (b[k] !== undefined) await setSetting(k, b[k] ? '1' : '0');
+  for (const k of ['mailOnTicket', 'mailOnTicketStatus', 'mailOnCountClose', 'dailyReport', 'mailWeeklyTickets']) if (b[k] !== undefined) await setSetting(k, b[k] ? '1' : '0');
   if (b.dailyReportHour !== undefined) await setSetting('dailyReportHour', String(Math.min(23, Math.max(0, Math.round(num(b.dailyReportHour, 18))))));
   broadcast({ type: 'settings', appName: appName() }); res.json({ settings: getSettings() });
 }));

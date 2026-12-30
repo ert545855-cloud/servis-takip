@@ -234,6 +234,25 @@ table.t tr:last-child td{border-bottom:0}
 .deliver-btn{background:#B4501F;border-color:#B4501F;color:#fff;font-weight:800;letter-spacing:.02em;min-height:58px}
 .deliver-btn:disabled{background:var(--surface-2);border-color:var(--line);color:var(--faint);opacity:1}
 .stk-bad{color:var(--bad);font-weight:700}
+.tcode{font:800 26px/1.1 var(--f-mono,monospace);letter-spacing:.04em;margin:2px 0 4px}
+.tk-banner{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface))}
+.wk-days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin:10px 0 6px}.wk-days>div{display:flex;flex-direction:column;align-items:center;gap:2px}.wk-days .bars{height:80px;width:100%;display:flex;align-items:flex-end;justify-content:center;gap:3px}
+.wk-days .bars i{width:12px;border-radius:3px 3px 0 0;min-height:2px}.wk-days .o,.lg.o{background:var(--warn,#C77700)}.wk-days .c,.lg.c{background:var(--ok,#2E7D3A)}.wk-days span{font-size:12px;font-weight:700}.wk-days small{font-size:11px;color:var(--muted)}
+.lg{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:middle}
+.tbl{width:100%;border-collapse:collapse;font-size:14px}.tbl td,.tbl th{padding:8px 12px;border-bottom:1px solid var(--line-2);text-align:left}.tbl th{font-size:12px;color:var(--muted)}
+/* yazdırma */
+#print-sheet{display:none}#print-sheet.on{display:block;position:fixed;inset:0;z-index:9999;background:#e9ecec;overflow:auto}
+.ps-bar{position:sticky;top:0;display:flex;gap:8px;align-items:center;padding:10px 14px;background:var(--surface);border-bottom:1px solid var(--line)}
+.ps-page{background:#fff;color:#111;max-width:800px;margin:16px auto;padding:28px 30px;box-shadow:0 2px 12px rgba(0,0,0,.12)}
+.pf{font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111}.pf h1{font-size:20px;margin:2px 0 0;letter-spacing:.04em}.pf-app{font-size:13px;color:#555;font-weight:700}
+.pf-h{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:12px}
+.pf-code{border:2px solid #111;border-radius:8px;padding:6px 12px;text-align:center}.pf-code small{display:block;font-size:10px;font-weight:700;color:#555}.pf-code b{font:800 18px monospace}
+.pf-bc{text-align:center;margin:4px 0 12px}.pf-bc svg{height:52px;fill:#000}.pf-bc .mono{font:700 13px monospace;letter-spacing:.1em}
+.pf-t,.pf-items{width:100%;border-collapse:collapse;margin-bottom:12px}.pf-t th,.pf-t td,.pf-items th,.pf-items td{border:1px solid #999;padding:6px 8px;vertical-align:top;text-align:left}
+.pf-t th{width:18%;background:#f2f2f2;font-size:12px}.pf-items th{background:#f2f2f2;font-size:12px}.pf-items .pf-tot td{font-weight:800}
+.pf-note{font-size:13px;margin:8px 0 22px}.pf-sign{display:grid;grid-template-columns:1fr 1fr;gap:30px}.pf-sign>div{display:flex;flex-direction:column}.pf-sign span{font-size:12px;color:#555;font-weight:700}.pf-sign i{border-bottom:1px solid #111;height:56px;margin-top:4px}
+.pf-sign i::after{content:"İmza";display:block;font-size:10px;color:#777;padding-top:60px;font-style:normal}
+@media print{@page{size:A4;margin:12mm}html,body.printing{background:#fff!important;min-height:0!important;height:auto!important;overflow:visible!important}body.printing>*:not(#print-sheet){display:none!important}#print-sheet.on{position:static;background:#fff;overflow:visible}.no-print{display:none!important}.ps-page{box-shadow:none;margin:0;padding:0;max-width:none}}
 .zbar{flex:1;height:8px;border-radius:6px;background:var(--surface-2);overflow:hidden;min-width:60px}.zbar i{display:block;height:100%;background:var(--ok,#2E7D3A)}
 .zrow.mine{background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .hist .ev{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line-2)}.hist .ev:last-child{border:0}.hist .ev .q{font-weight:800;min-width:56px;text-align:right;font-variant-numeric:tabular-nums}.hist .ev .q.pos{color:var(--ok,#2E7D3A)}.hist .ev .q.neg{color:var(--bad)}
@@ -702,14 +721,14 @@ function navRender(){if(!S.me)return;const cur=S.route?S.route.view:'';const map
   $('tabbar').innerHTML=tabs.map(([k,h,l,i])=>`<a href="${h}" class="${on===k||(k==='more'&&['products','settings','more','locs','stock','receive','perf'].includes(on))?'on':''}">${ic(i,22)}<span>${k==='tickets'?'Arıza/Talep':k==='deliver'?'Teslim':l}</span>${k==='tickets'&&S.openTickets?`<span class="dot">${S.openTickets}</span>`:''}${k==='more'&&S.pending?`<span class="dot">${S.pending}</span>`:''}</a>`).join('')}
 function parseRoute(){const h=location.hash.replace(/^#\/?/,'');const [a,b]=h.split('/');
   if(!a)return{view:'dash'};if(a==='sayimlar')return{view:'counts'};if(a==='sayim'&&b)return{view:'count',id:b};if(a==='lokasyonlar')return{view:'locs'};
-  if(a==='kayitlar')return{view:'tickets'};if(a==='kayit'&&b)return{view:'ticket',id:b};if(a==='urunler')return{view:'products'};if(a==='ayarlar')return{view:'settings'};if(a==='daha')return{view:'more'};if(a==='teslim')return{view:'deliver'};if(a==='stok')return{view:'stock'};if(a==='teslimler')return{view:'dhist'};if(a==='malkabul')return{view:'receive'};if(a==='performans')return{view:'perf'};return{view:'dash'}}
+  if(a==='kayitlar'&&b==='rapor')return{view:'tweek'};if(a==='kayitlar')return{view:'tickets'};if(a==='kayit'&&b)return{view:'ticket',id:b};if(a==='urunler')return{view:'products'};if(a==='ayarlar')return{view:'settings'};if(a==='daha')return{view:'more'};if(a==='teslim')return{view:'deliver'};if(a==='stok')return{view:'stock'};if(a==='teslimler')return{view:'dhist'};if(a==='malkabul')return{view:'receive'};if(a==='performans')return{view:'perf'};return{view:'dash'}}
 function route(){const r=parseRoute();for(const m of [...document.querySelectorAll('#modals .modal')])m.close&&m.close();if(TF.on)TF.close(true);if(MF.on)MF.close(true);if(S.route&&S.route.view==='count'&&(r.view!=='count'||r.id!==S.route.id))CD.leave();if(S.route&&S.route.view==='ticket'&&r.view!=='ticket')TD.leave();S.route=r;navRender();renderView(false);window.scrollTo(0,0)}
 window.addEventListener('hashchange',()=>{if(!S.me)return;route()});
 $('back-btn').onclick=()=>history.length>1?history.back():(location.hash='#/');
-const TITLES={dash:'Panel',counts:'Sayımlar',count:'Sayım',locs:'Lokasyonlar',tickets:'Arıza & Talep',ticket:'Kayıt',products:'Ürünler',settings:'Ayarlar',more:'Daha fazla',deliver:'Elden Teslim',stock:'Stok',dhist:'Teslim geçmişi',receive:'Mal Kabul',perf:'Performans'};
+const TITLES={dash:'Panel',counts:'Sayımlar',count:'Sayım',locs:'Lokasyonlar',tickets:'Arıza & Talep',ticket:'Kayıt',products:'Ürünler',settings:'Ayarlar',more:'Daha fazla',deliver:'Elden Teslim',stock:'Stok',dhist:'Teslim geçmişi',tweek:'Haftalık arıza raporu',receive:'Mal Kabul',perf:'Performans'};
 function setTitle(t){$('top-title').textContent=t;$('back-btn').hidden=!['count','ticket'].includes(S.route.view)}
 async function renderView(soft){const r=S.route;setTitle(TITLES[r.view]||S.appName);const v=$('view');
-  const gate={counts:'counts',count:'counts',deliver:'deliver',dhist:'dhist',receive:'receive',stock:'stock',locs:'locs',tickets:'tickets',ticket:'tickets',products:'products'}[r.view];
+  const gate={tweek:'tickets',counts:'counts',count:'counts',deliver:'deliver',dhist:'dhist',receive:'receive',stock:'stock',locs:'locs',tickets:'tickets',ticket:'tickets',products:'products'}[r.view];
   if(gate&&!navOk(gate))return noPerm(v,TITLES[r.view]);
   try{
     if(r.view==='dash')await viewDash(v);
@@ -725,6 +744,7 @@ async function renderView(soft){const r=S.route;setTitle(TITLES[r.view]||S.appNa
     else if(r.view==='dhist')await viewDeliveries(v);
     else if(r.view==='receive'){if(!soft||!$('mk-cart'))await MK.open(v);else MK.loadList()}
     else if(r.view==='perf')await viewPerformance(v);
+    else if(r.view==='tweek')await viewTicketWeek(v);
     else if(r.view==='stock')await viewStock(v);
   }catch(e){if(e.status!==401)v.innerHTML=`<div class="card empty"><b>Sayfa yüklenemedi</b>${esc(e.message)}</div>`}}
 const head=(title,right='')=>`<div class="page-head"><h1>${esc(title)}</h1><span class="sp"></span><span class="conn${S.conn?' on':''}"><i></i>${S.conn?'Canlı':''}</span>${right}</div>`;
@@ -760,7 +780,7 @@ async function viewDash(v){
   if($('q-loc'))$('q-loc').onclick=()=>locForm();
 }
 function countRow(c){return `<a class="row" href="#/sayim/${c.id}"><div class="main"><div class="ttl">${c.offline?'<span class="pill warn">Telefonda · aktarılmadı</span> ':'#'+c.no+' · '}${esc(c.name)}${c.blind?' 🙈':''}</div><div class="sub"><span>${ic('pin',14)} ${esc(c.location_name||'—')}</span><span>${fmtN(c.lines)} çeşit · ${fmtN(c.total)} adet</span><span>${c.status==='acik'?ago(c.updated_at):fmtD(c.closed_at)}</span></div></div>${c.status==='acik'?'<span class="pill acc">Devam ediyor</span>':'<span class="pill ok">Tamamlandı</span>'}</a>`}
-function ticketRow(t){return `<a class="row" href="#/kayit/${t.id}"><div class="main"><div class="ttl">${t.kind==='ariza'?'🔧':'📦'} ${esc(T_KIND[t.kind])} #${t.no} · ${esc(t.title)}</div><div class="sub">${t.location_name?`<span>${ic('pin',14)} ${esc(t.location_name)}</span>`:''}${t.product_name?`<span>${esc(t.product_name)}</span>`:''}<span>${esc(t.created_by_name||'')} · ${ago(t.created_at)}</span>${t.assigned_name?`<span>→ ${esc(t.assigned_name)}</span>`:''}${t.comments?`<span>💬 ${t.comments}</span>`:''}${t.files?`<span>📎 ${t.files}</span>`:''}</div></div><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">${t.priority!=='normal'?`<span class="pill ${T_PRCLS[t.priority]}">${T_PRIO[t.priority]}</span>`:''}<span class="pill ${T_STCLS[t.status]}">${T_STATUS[t.status]}</span></div></a>`}
+function ticketRow(t){return `<a class="row" href="#/kayit/${t.id}"><div class="main"><div class="ttl">${t.kind==='ariza'?'🔧':'📦'} <span class="mono">${esc(t.code||T_KIND[t.kind]+' #'+t.no)}</span> · ${esc(t.title)}${t.delivery_id?' <span class="pill ok">Teslim edildi</span>':''}</div><div class="sub">${t.customer_name?`<span>👤 ${esc(t.customer_name)}</span>`:''}${t.location_name?`<span>${ic('pin',14)} ${esc(t.location_name)}</span>`:''}${t.product_name?`<span>${esc(t.product_name)}</span>`:''}<span>${esc(t.created_by_name||'')} · ${ago(t.created_at)}</span>${t.assigned_name?`<span>→ ${esc(t.assigned_name)}</span>`:''}${t.comments?`<span>💬 ${t.comments}</span>`:''}${t.files?`<span>📎 ${t.files}</span>`:''}</div></div><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">${t.priority!=='normal'?`<span class="pill ${T_PRCLS[t.priority]}">${T_PRIO[t.priority]}</span>`:''}<span class="pill ${T_STCLS[t.status]}">${T_STATUS[t.status]}</span></div></a>`}
 
 /* ---------------- sayımlar listesi ---------------- */
 let countsFilter=LS.get('sayim-cf',{status:'acik',location:''});
@@ -1271,7 +1291,25 @@ const TS={cart:new Map(LS.get('sayim-cart',[])),stk:new Map(Object.entries(LS.ge
   stockOf(bc){const s=this.stk.get(bc);if(!s||s.qty==null)return null;let q=s.qty;for(const d of OFF.dq)for(const it of d.items)if(it.barcode===bc)q-=it.qty;return Math.round(q*1000)/1000},
   async lookup(){const bcs=[...this.cart.keys()].filter(b=>!this.stk.has(b)||Date.now()-(this.stk.get(b).at||0)>20000);if(!bcs.length)return;
     try{const r=await api('POST','/api/stock/lookup',{barcodes:bcs});for(const x of r.rows)this.stk.set(x.barcode,{qty:x.qty,loc:x.location_name||'',at:Date.now()});LS.set('sayim-stk',Object.fromEntries([...this.stk].slice(-500)));this.renderCart();TF.render()}catch(_){}},
+  ticket:LS.get('sayim-tsticket',null),
+  setTicket(t){this.ticket=t?{id:t.id,code:t.code,kind:t.kind,title:t.title,customer_name:t.customer_name||'',customer_phone:t.customer_phone||'',product_name:t.product_name||'',barcode:t.barcode||'',qty:t.qty,delivery_id:t.delivery_id||null,delivery_no:t.delivery_no||null}:null;LS.set('sayim-tsticket',this.ticket);
+    if(t&&!t.delivery_id){const bc=t.barcode||t.code;if(!this.cart.has(bc)){const pc=ProdCache.get(bc)||{};this.cart.set(bc,{barcode:bc,name:pc.name||t.product_name||t.title,code:pc.code||'',qty:Number(t.qty)||1,at:Date.now(),fromTicket:true});this.save()}}
+    this.renderTicket();this.renderCart()},
+  /* arıza kodu (ARZ-00012) okutulunca kaydı bul: internet yoksa telefondaki listelerden */
+  async findTicket(code){const c=parseTCode(code);
+    try{const r=await api('GET','/api/tickets/code/'+encodeURIComponent(c.code),undefined,{noCache:true});return r.ticket}
+    catch(e){if(e.status!==0)throw e;const idx=LS.get('sayim-cidx',[])||[];for(let i=idx.length-1;i>=0;i--){if(!idx[i].startsWith('c:/api/tickets'))continue;const x=LS.get(idx[i],null);const t=x&&(x.tickets||[]).find(t=>t.kind===c.kind&&t.no===c.no);if(t)return t}
+      throw new ApiErr(`${c.code} telefonda bulunamadı. İnternet gelince tekrar okutun.`,0)}},
+  async addTicket(code){try{const t=await this.findTicket(code);if(t.delivery_id){beep(false);return toast(`${t.code} zaten teslim edildi (Teslim #${t.delivery_no||''})`,true)}
+      this.setTicket(t);beep(true);toast(`${t.code} · ${t.customer_name||t.title} yüklendi`)}catch(e){beep(false);fail(e)}},
+  renderTicket(){const el=$('ts-ticket');if(!el)return;const t=this.ticket;
+    el.innerHTML=t?`<div class="card pad tk-banner"><div style="display:flex;gap:8px;align-items:center"><span style="font-size:22px">🔧</span><div style="flex:1;min-width:0"><b class="mono">${esc(t.code)}</b> · ${esc(t.title)}<div class="small muted">${t.customer_name?'👤 '+esc(t.customer_name):''}${t.customer_phone?' · '+esc(t.customer_phone):''}</div></div><button class="icon-btn" id="tk-x" aria-label="Arıza kodunu kaldır">${ic('x',18)}</button></div>
+      <label class="check small" style="margin-top:8px"><input type="checkbox" id="tk-stock"${t.nostock?'':' checked'}> Stoktan düş <span class="muted">(müşterinin kendi ürünü geri veriliyorsa işareti kaldırın)</span></label></div>`:'';
+    if(!t)return;$('tk-x').onclick=()=>{const bc=t.barcode||t.code;const it=this.cart.get(bc);if(it&&it.fromTicket)this.cart.delete(bc);this.save();this.setTicket(null)};
+    $('tk-stock').onchange=e=>{t.nostock=!e.target.checked;LS.set('sayim-tsticket',t)};
+    const cu=$('ts-cus'),ph=$('ts-ph');if(cu&&!cu.value)cu.value=t.customer_name||'';if(ph&&!ph.value)ph.value=t.customer_phone||'';if(t.customer_name){const det=cu&&cu.closest('details');if(det)det.open=true}},
   add(raw,qty=1){let code=String(raw||'').replace(/[\u0000-\u001f]/g,'').trim();if(!code)return;
+    if(parseTCode(code))return this.addTicket(code);
     if(isItemCode(code)){const p=ProdCache.byCode(code);if(p)code=p.barcode;else{toast(`${code.toLocaleUpperCase('tr-TR')} madde kodu katalogda yok`,true);beep(false);return}}
     const pc=ProdCache.get(code)||{};const it=this.cart.get(code)||{barcode:code,name:pc.name||'',code:pc.code||'',qty:0};it.qty=Math.round((it.qty+qty)*1000)/1000;it.at=Date.now();
     this.cart.set(code,it);this.last=it;this.save();beep(!!it.name);if(!it.name)toast('Bu barkod katalogda yok — doğru ürün olduğundan emin olun',true);
@@ -1282,7 +1320,8 @@ const TS={cart:new Map(LS.get('sayim-cart',[])),stk:new Map(Object.entries(LS.ge
     <div class="grid g2 stack" style="align-items:start">
     <div class="card pad">
       <button class="btn pri lg" id="ts-cam" style="width:100%">${ic('cam',22)} Kamerayla okut</button>
-      <form class="inrow" id="ts-man" style="margin-top:10px"><input class="in mono" id="ts-in" placeholder="Barkod / madde kodu yaz ya da tabancayla okut" autocomplete="off" autocapitalize="characters" enterkeyhint="done"><button class="btn pri" aria-label="Ekle">${ic('plus',18)}</button></form>
+      <div id="ts-ticket" style="margin-top:10px"></div>
+      <form class="inrow" id="ts-man" style="margin-top:10px"><input class="in mono" id="ts-in" placeholder="Barkod, madde kodu ya da arıza kodu (ARZ-…)" autocomplete="off" autocapitalize="characters" enterkeyhint="done"><button class="btn pri" aria-label="Ekle">${ic('plus',18)}</button></form>
       <div class="list cart" id="ts-cart" style="margin-top:12px"></div>
       <details class="ig" style="margin-top:12px"><summary>Müşteri / fiş bilgisi (isteğe bağlı)</summary><div class="form" style="gap:8px">
         <input class="in" id="ts-cus" placeholder="Müşteri adı"><input class="in" id="ts-ph" type="tel" placeholder="Telefon"><input class="in" id="ts-note" placeholder="Not, fiş / sipariş no"></div></details>
@@ -1297,7 +1336,8 @@ const TS={cart:new Map(LS.get('sayim-cart',[])),stk:new Map(Object.entries(LS.ge
       if(a==='x'){this.cart.delete(bc);this.save();this.renderCart()}
       else if(a==='q'){const it=this.cart.get(bc);const q=prompt(`${it.name||bc}\nKaç adet teslim edilecek?`,it.qty);if(q===null)return;const n=Number(String(q).replace(',','.'));if(!(n>0))return toast('Geçerli bir miktar girin',true);it.qty=n;this.save();this.renderCart()}};
     if(innerWidth>860)setTimeout(()=>{try{$('ts-in').focus()}catch(_){}},50);
-    this.renderCart();this.lookup();this.loadToday()},
+    this.renderTicket();this.renderCart();this.lookup();this.loadToday();
+},
   renderCart(){const el=$('ts-cart');if(!el)return;const items=[...this.cart.values()].sort((a,b)=>b.at-a.at);const t=this.totals();
     el.innerHTML=items.length?items.map(it=>{const st=this.stockOf(it.barcode);const s=this.stk.get(it.barcode)||{};const after=st==null?null:Math.round((st-it.qty)*1000)/1000;
       return `<div class="row${it.name?'':' unk-row'}" data-bc="${esc(it.barcode)}"><div class="main"><div class="ttl">${it.code?`<span class="code-chip">${esc(it.code)}</span> `:''}${it.name?esc(it.name):'<span style="color:var(--bad)">⚠ Katalogda olmayan ürün</span>'}</div>
@@ -1309,19 +1349,62 @@ const TS={cart:new Map(LS.get('sayim-cart',[])),stk:new Map(Object.entries(LS.ge
   async submit(){const items=[...this.cart.values()];if(!items.length)return;const t=this.totals();
     const short=items.filter(it=>{const st=this.stockOf(it.barcode);return st!=null&&st-it.qty<0});const unk=items.filter(it=>!it.name);
     const list=`<div class="confirm-list">${items.map(it=>`<div><span class="q">${fmtN(it.qty)}×</span><span>${it.code?`<b class="mono">${esc(it.code)}</b> `:''}${it.name?esc(it.name):'<b style="color:var(--bad)">Katalogda olmayan ürün</b>'}<br><span class="mono small muted">${esc(it.barcode)}</span></span></div>`).join('')}</div>`;
-    if(!await confirmBox('Bu ürünleri teslim ediyorsunuz',`${list}<p style="margin:10px 0 0">Toplam <b>${t.n}</b> ürün, <b>${fmtN(t.q)}</b> adet stoktan düşülecek ve <b>${esc(S.me.name)}</b> adına kaydedilecek. Ürünleri kontrol edin.</p>${unk.length?`<p style="color:var(--bad);margin:6px 0 0">${unk.length} ürün katalogda yok.</p>`:''}${short.length?`<p style="color:var(--bad);margin:6px 0 0">${short.length} üründe stok yetersiz görünüyor.</p>`:''}`,'Onayla, stoktan düş'))return;
-    const d={cid:rid(),at:Date.now(),customer:($('ts-cus')||{}).value||'',phone:($('ts-ph')||{}).value||'',note:($('ts-note')||{}).value||'',items:items.map(it=>({barcode:it.barcode,qty:it.qty,name:it.name,code:it.code})),user:S.me.name};
-    OFF.dq.push(d);OFF.saveDq();this.cart.clear();this.last=null;this.save();['ts-cus','ts-ph','ts-note'].forEach(id=>{if($(id))$(id).value=''});this.renderCart();this.renderToday();
+    const tk=this.ticket&&!this.ticket.delivery_id?this.ticket:null;const nost=!!(tk&&tk.nostock);
+    if(!await confirmBox('Bu ürünleri teslim ediyorsunuz',`${tk?`<p style="margin:0 0 8px">🔧 <b class="mono">${esc(tk.code)}</b> · ${esc(tk.customer_name||tk.title)} — kayıt “teslim edildi” olarak kapanacak.</p>`:''}${list}<p style="margin:10px 0 0">Toplam <b>${t.n}</b> ürün, <b>${fmtN(t.q)}</b> adet ${nost?'<b>stoktan düşülmeden</b> müşteriye verilecek':'stoktan düşülecek'} ve <b>${esc(S.me.name)}</b> adına kaydedilecek. Ürünleri kontrol edin.</p>${unk.length?`<p style="color:var(--bad);margin:6px 0 0">${unk.length} ürün katalogda yok.</p>`:''}${short.length?`<p style="color:var(--bad);margin:6px 0 0">${short.length} üründe stok yetersiz görünüyor.</p>`:''}`,'Onayla, stoktan düş'))return;
+    const d={cid:rid(),at:Date.now(),customer:($('ts-cus')||{}).value||'',phone:($('ts-ph')||{}).value||'',note:($('ts-note')||{}).value||'',items:items.map(it=>({barcode:it.barcode,qty:it.qty,name:it.name,code:it.code})),user:S.me.name,...(tk?{ticket_id:tk.id,ticket_code:tk.code,nostock:nost}:{})};
+    OFF.dq.push(d);OFF.saveDq();this.cart.clear();this.last=null;this.save();if(tk)this.setTicket(null);['ts-cus','ts-ph','ts-note'].forEach(id=>{if($(id))$(id).value=''});this.renderCart();this.renderToday();
     beep(true);try{navigator.vibrate&&navigator.vibrate([60,40,60])}catch(_){}
     await OFF.flushAll();const still=OFF.dq.some(x=>x.cid===d.cid);
-    toast(still?'Teslim telefona kaydedildi. İnternet gelince stoktan düşülecek.':'Elden teslim edildi, stoktan düşüldü ✓');
-    if(!still){for(const it of d.items)this.stk.delete(it.barcode);this.loadToday()}},
+    toast(still?'Teslim telefona kaydedildi. İnternet gelince aktarılacak.':'Elden teslim edildi'+(nost?'':', stoktan düşüldü')+' ✓');
+    if(!still){for(const it of d.items)this.stk.delete(it.barcode);await this.loadToday()}
+    // teslim formu hemen yazdırılabilsin
+    const srv=!still&&this.today.find(x=>x.cid===d.cid);
+    const m=modal({title:'Teslim tamamlandı',body:`<p>${srv?'Teslim #'+srv.no:'Teslim telefona kaydedildi'}${tk?' · '+esc(tk.code):''}${d.customer?' · '+esc(d.customer):''}</p><p class="small muted">Teslim formunu yazdırıp müşteriye imzalatabilirsiniz.</p>`,actions:`<button class="btn" data-c>Kapat</button><button class="btn pri" data-p>🖨️ Teslim formu</button>`});
+    m.q('[data-c]').onclick=()=>m.close();m.q('[data-p]').onclick=()=>{m.close();if(srv)printDelivery(srv.id);else printSheet(deliveryFormHTML({...d,user_name:S.me.name,no:null}),'Teslim formu')}},
   today:[],
   async loadToday(){const d0=new Date();d0.setHours(0,0,0,0);try{const r=await api('GET',`/api/deliveries?from=${d0.getTime()}&user=${S.me.id}`);this.today=r.deliveries.filter(x=>x.user_id===S.me.id)}catch(_){}this.renderToday()},
   renderToday(){const el=$('ts-today');if(!el)return;const pend=OFF.dq.map(d=>({...d,pending:true,user_name:d.user,total:d.items.reduce((a,i)=>a+i.qty,0)}));
     const all=[...pend,...this.today];el.innerHTML=all.length?all.map(deliveryCard).join(''):'<div class="card empty small">Bugün elden teslim yapmadınız.</div>'}};
+/* ---- yazdırma: arıza fişi ve teslim formu ---- */
+const parseTCode=c=>{const m=String(c||'').trim().toUpperCase().match(/^(ARZ|TLP)[-\s]?0*(\d{1,9})$/);return m?{kind:m[1]==='ARZ'?'ariza':'talep',no:+m[2],code:`${m[1]}-${String(+m[2]).padStart(5,'0')}`}:null};
+/* Code128-B barkod (SVG): fişteki arıza kodu teslimde kamerayla okutulur */
+function barcodeSVG(text,h=52){const P='212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112'.split(' ');
+  const codes=[104];for(const ch of String(text)){const c=ch.charCodeAt(0)-32;codes.push(c>=0&&c<95?c:0)}let sum=104;for(let i=1;i<codes.length;i++)sum+=codes[i]*i;codes.push(sum%103,106);
+  let x=10,bars='';for(const c of codes){const pat=P[c];for(let i=0;i<pat.length;i++){const w=+pat[i];if(i%2===0)bars+=`<rect x="${x}" y="0" width="${w}" height="${h}"/>`;x+=w}}
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x+10} ${h}" width="${(x+10)*1.6}" height="${h}" preserveAspectRatio="none" style="max-width:100%">${bars}</svg>`}
+function printSheet(html,title){let el=$('print-sheet');if(!el){el=document.createElement('div');el.id='print-sheet';document.body.appendChild(el)}
+  el.innerHTML=`<div class="ps-bar no-print"><b>${esc(title||'Yazdır')}</b><span style="flex:1"></span><button class="btn" id="ps-x">Kapat</button><button class="btn pri" id="ps-p">🖨️ Yazdır / PDF</button></div><div class="ps-page">${html}</div>`;
+  el.classList.add('on');document.body.classList.add('printing');
+  const close=()=>{el.classList.remove('on');document.body.classList.remove('printing');el.innerHTML=''};
+  $('ps-x').onclick=close;$('ps-p').onclick=()=>window.print()}
+const fd=ms=>new Date(ms).toLocaleString('tr-TR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+/* arıza kayıt fişi: müşteriye verilir, ürünü teslim alırken bu kodla gelir */
+function ticketSlipHTML(t){return `<div class="pf"><div class="pf-h"><div><div class="pf-app">${esc(S.appName)}</div><h1>${t.kind==='ariza'?'ARIZA KAYIT FİŞİ':'TALEP FİŞİ'}</h1></div><div class="pf-code"><small>${t.kind==='ariza'?'ARIZA KODU':'TALEP KODU'}</small><b>${esc(t.code)}</b></div></div>
+  <div class="pf-bc">${barcodeSVG(t.code)}<div class="mono">${esc(t.code)}</div></div>
+  <table class="pf-t"><tr><th>Tarih</th><td>${fd(t.created_at)}</td><th>Lokasyon</th><td>${esc(t.location_name||'—')}</td></tr>
+  <tr><th>Müşteri</th><td>${esc(t.customer_name||'')}</td><th>Telefon</th><td>${esc(t.customer_phone||'')}</td></tr>
+  <tr><th>Ürün</th><td colspan="3">${esc(t.product_name||'')}${t.barcode?` <span class="mono">(${esc(t.barcode)})</span>`:''}${t.qty!=null?` · ${fmtN(t.qty)} adet`:''}</td></tr>
+  <tr><th>Konu</th><td colspan="3">${esc(t.title)}</td></tr>${t.description?`<tr><th>Açıklama</th><td colspan="3" style="white-space:pre-wrap">${esc(t.description)}</td></tr>`:''}
+  <tr><th>Kaydı açan</th><td colspan="3">${esc(t.created_by_name||'')}</td></tr></table>
+  <p class="pf-note">Ürününüzü teslim almak için bu fişi ya da <b>${esc(t.code)}</b> kodunu getirin.</p>
+  <div class="pf-sign"><div><span>Kaydı alan</span><b>${esc(t.created_by_name||'')}</b><i></i></div><div><span>Müşteri</span><b>${esc(t.customer_name||'')}</b><i></i></div></div></div>`}
+/* elden teslim formu: teslim eden, ürün, teslim alan, tarih, arıza kodu */
+function deliveryFormHTML(d){const items=d.items||[];const tq=items.reduce((a,i)=>a+Number(i.qty||0),0);
+  return `<div class="pf"><div class="pf-h"><div><div class="pf-app">${esc(S.appName)}</div><h1>ELDEN TESLİM FORMU</h1></div><div class="pf-code"><small>FORM NO</small><b>${d.no?'Teslim #'+d.no:'Aktarım bekliyor'}</b></div></div>
+  ${d.ticket_code?`<div class="pf-bc">${barcodeSVG(d.ticket_code,40)}<div class="mono">Arıza kodu: <b>${esc(d.ticket_code)}</b></div></div>`:''}
+  <table class="pf-t"><tr><th>Tarih</th><td>${fd(d.at)}</td><th>Arıza kodu</th><td><b>${esc(d.ticket_code||'—')}</b></td></tr>
+  <tr><th>Teslim eden</th><td>${esc(d.user_name||'')}</td><th>Lokasyon</th><td>${esc(d.location_name||[...new Set(items.map(i=>i.location_name).filter(Boolean))].join(', ')||'—')}</td></tr>
+  <tr><th>Teslim alan</th><td>${esc(d.customer||'')}</td><th>Telefon</th><td>${esc(d.phone||'')}</td></tr>${d.note?`<tr><th>Not</th><td colspan="3">${esc(d.note)}</td></tr>`:''}</table>
+  <table class="pf-items"><thead><tr><th>#</th><th>Ürün adı</th><th>Madde kodu</th><th>Barkod</th><th style="text-align:right">Adet</th></tr></thead>
+  <tbody>${items.map((i,k)=>`<tr><td>${k+1}</td><td>${esc(i.name||'')}</td><td class="mono">${esc(i.code||'')}</td><td class="mono">${esc(i.barcode&&!parseTCode(i.barcode)?i.barcode:'')}</td><td style="text-align:right">${fmtN(i.qty)}</td></tr>`).join('')}
+  <tr class="pf-tot"><td></td><td colspan="3">Toplam</td><td style="text-align:right">${fmtN(tq)}</td></tr></tbody></table>
+  <p class="pf-note">Yukarıdaki ürün(ler) eksiksiz ve sağlam olarak teslim alınmıştır.</p>
+  <div class="pf-sign"><div><span>Teslim eden</span><b>${esc(d.user_name||'')}</b><i></i></div><div><span>Teslim alan</span><b>${esc(d.customer||'')}</b><i></i></div></div></div>`}
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-print]');if(b){e.preventDefault();printDelivery(b.dataset.print)}});
+async function printDelivery(id){try{const r=await api('GET','/api/deliveries/'+id,undefined,{noCache:true});printSheet(deliveryFormHTML(r.delivery),'Teslim formu')}catch(e){fail(e)}}
+
 /* teslim kartı: kim, ne zaman, hangi ürünler */
-function deliveryCard(d){return `<div class="card dcard"><div class="dc-h"><span class="av-c" title="${esc(d.user_name||'')}">${esc(initials(d.user_name))}</span><div style="flex:1;min-width:0"><b>${esc(d.user_name||'')}</b><div class="small muted">${d.pending?'⏳ Aktarılmayı bekliyor':'Teslim #'+d.no} · ${fmtT(d.at)}${d.offline?' · çevrimdışı yapıldı':''}${d.customer?' · '+esc(d.customer):''}</div></div>${d.pending?'<span class="pill warn">Telefonda</span>':'<span class="pill ok">Düşüldü</span>'}</div>
+function deliveryCard(d){return `<div class="card dcard"><div class="dc-h"><span class="av-c" title="${esc(d.user_name||'')}">${esc(initials(d.user_name))}</span><div style="flex:1;min-width:0"><b>${esc(d.user_name||'')}</b><div class="small muted">${d.pending?'⏳ Aktarılmayı bekliyor':'Teslim #'+d.no} · ${fmtT(d.at)}${d.offline?' · çevrimdışı yapıldı':''}${d.customer?' · '+esc(d.customer):''}</div></div>${d.ticket_code?`<span class="code-chip">${esc(d.ticket_code)}</span>`:''}${d.pending?'<span class="pill warn">Telefonda</span>':`<span class="pill ok">${d.nostock?'Teslim edildi':'Düşüldü'}</span><button class="icon-btn" data-print="${d.id}" title="Teslim formu yazdır" style="border:0;background:none">🖨️</button>`}</div>
   <div class="dc-items">${(d.items||[]).map(i=>`<div><span class="q">${fmtN(i.qty)}×</span><span class="nm">${i.code?`<span class="code-chip">${esc(i.code)}</span> `:''}${esc(i.name||'Katalogda olmayan ürün')}</span><span class="mono small muted">${esc(i.barcode)}</span></div>`).join('')}</div>${d.note?`<div class="small muted" style="margin-top:6px">Not: ${esc(d.note)}</div>`:''}</div>`}
 
 /* ---------------- teslim geçmişi: kim hangi ürünü verdi ---------------- */
@@ -1498,6 +1581,37 @@ function resetCard(v){const el=document.createElement('div');v.appendChild(el);
       try{const r=await api('POST','/api/admin/reset',{confirm:inp.value});await wipeLocal();localStorage.removeItem('sayim-epoch');m.close();
         alert('Veriler sıfırlandı. Yedek: '+r.backup);location.hash='#/';location.reload()}
       catch(e){S.resetting=false;ok.disabled=false;ok.textContent='Sıfırla';m.q('#rs-err').textContent=e.message}}}}
+/* ---- haftalık arıza / talep raporu ---- */
+let twFrom=0,twKind='';
+async function viewTicketWeek(v){const q=new URLSearchParams();if(twFrom)q.set('from',twFrom);if(twKind)q.set('kind',twKind);
+  const w=await api('GET','/api/ticket-week?'+q);twFrom=w.from;const T=w.totals;const per=`${new Date(w.from).toLocaleDateString('tr-TR')} – ${new Date(w.to-1).toLocaleDateString('tr-TR')}`;
+  const isThis=Date.now()>=w.from&&Date.now()<w.to;const mx=Math.max(1,...w.days.map(d=>Math.max(d.opened,d.closed)));
+  const grp=(title,rows)=>`<div class="card"><div style="padding:10px 12px;border-bottom:1px solid var(--line-2)"><b>${title}</b></div>${rows.length?`<table class="tbl"><thead><tr><th></th><th style="text-align:right">Açılan</th><th style="text-align:right">Kapanan</th><th style="text-align:right">Açık</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.name)}</td><td style="text-align:right">${r.opened}</td><td style="text-align:right">${r.closed}</td><td style="text-align:right">${r.open?`<b>${r.open}</b>`:'0'}</td></tr>`).join('')}</tbody></table>`:'<div class="empty small">Kayıt yok</div>'}</div>`;
+  const tl=list=>list.length?`<div class="card list">${list.map(ticketRow).join('')}</div>`:'<div class="card empty small">Kayıt yok</div>';
+  v.innerHTML=head('Haftalık arıza raporu',`<button class="btn" id="tw-print">🖨️ Yazdır</button><button class="btn pri" id="tw-xls">${ic('xls')} Excel</button>`)+`
+  <div class="toolbar"><div class="seg"><button id="tw-prev">‹ Önceki</button><button id="tw-now" class="${isThis?'on':''}">Bu hafta</button><button id="tw-next"${isThis?' disabled':''}>Sonraki ›</button></div><b style="font-size:15px">${per}</b>
+    <div class="seg" id="tw-kind">${[['','Tümü'],['ariza','Arıza'],['talep','Talep']].map(([k,l])=>`<button data-k="${k}" class="${twKind===k?'on':''}">${l}</button>`).join('')}</div></div>
+  <div class="grid g4" style="margin-bottom:12px">
+    <div class="card stat"><div class="k">Açılan</div><div class="v">${T.opened}</div><div class="small muted">${T.openedAriza} arıza · ${T.openedTalep} talep</div></div>
+    <div class="card stat"><div class="k">Tamamlanan</div><div class="v" style="color:var(--ok)">${T.closed}</div><div class="small muted">${T.delivered} müşteriye teslim${T.cancelled?' · '+T.cancelled+' iptal':''}</div></div>
+    <div class="card stat"><div class="k">Hafta sonunda açık</div><div class="v"${T.openNow?' style="color:var(--warn)"':''}>${T.openNow}</div><div class="small muted">${T.overdue?`<b style="color:var(--bad)">${T.overdue}</b> tanesi 7 günden eski`:'7 günü geçen yok'}${T.urgent?` · ${T.urgent} acil/yüksek`:''}</div></div>
+    <div class="card stat"><div class="k">Ortalama çözüm</div><div class="v">${T.avgHours!=null?(T.avgHours<48?T.avgHours+' sa':Math.round(T.avgHours/24*10)/10+' gün'):'—'}</div><div class="small muted">${T.medianHours!=null?'ortanca '+T.medianHours+' saat':'tamamlanan yok'}</div></div></div>
+  <div class="card pad" style="margin-bottom:12px"><b>Günlere göre</b><div class="wk-days">${w.days.map(d=>`<div><div class="bars"><i class="o" style="height:${d.opened/mx*100}%" title="Açılan ${d.opened}"></i><i class="c" style="height:${d.closed/mx*100}%" title="Kapanan ${d.closed}"></i></div><span>${new Date(d.day+'T12:00:00').toLocaleDateString('tr-TR',{weekday:'short'})}</span><small>${d.opened}/${d.closed}</small></div>`).join('')}</div><div class="small muted"><span class="lg o"></span> açılan &nbsp; <span class="lg c"></span> kapanan</div></div>
+  <div class="grid g2 stack" style="align-items:start;margin-bottom:12px">${grp('Lokasyona göre',w.byLocation)}${grp('Sorumluya göre',w.byAssignee)}</div>
+  ${w.topProducts.length?`<div class="card" style="margin-bottom:12px"><div style="padding:10px 12px;border-bottom:1px solid var(--line-2)"><b>En çok arıza veren ürünler</b></div><table class="tbl"><tbody>${w.topProducts.map(p=>`<tr><td>${esc(p.name)}</td><td class="mono small">${esc(p.barcode)}</td><td style="text-align:right"><b>${p.n}</b></td></tr>`).join('')}</tbody></table></div>`:''}
+  <div class="sec-title"><h2>Açık kalanlar (en eski önce)</h2></div>${tl(w.oldest)}
+  <div class="sec-title"><h2>Bu hafta açılanlar</h2></div>${tl(w.opened)}
+  <div class="sec-title"><h2>Bu hafta kapananlar</h2></div>${tl(w.closed)}`;
+  const go=f=>{twFrom=f;viewTicketWeek(v)};
+  $('tw-prev').onclick=()=>go(w.from-7*864e5);$('tw-next').onclick=()=>go(w.from+7*864e5+3600e3);$('tw-now').onclick=()=>go(0);
+  $('tw-kind').onclick=e=>{const b=e.target.closest('button');if(b){twKind=b.dataset.k;viewTicketWeek(v)}};
+  $('tw-xls').onclick=()=>download(`/api/excel/tickets/weekly?from=${w.from}${twKind?'&kind='+twKind:''}`);
+  $('tw-print').onclick=()=>printSheet(`<div class="pf pf-wide"><div class="pf-h"><div><div class="pf-app">${esc(S.appName)}</div><h1>HAFTALIK ${twKind==='talep'?'TALEP':twKind==='ariza'?'ARIZA':'ARIZA VE TALEP'} RAPORU</h1></div><div class="pf-code"><small>DÖNEM</small><b>${per}</b></div></div>
+    <table class="pf-t"><tr><th>Açılan</th><td>${T.opened} (${T.openedAriza} arıza, ${T.openedTalep} talep)</td><th>Tamamlanan</th><td>${T.closed} (${T.delivered} teslim)</td></tr><tr><th>Hafta sonunda açık</th><td>${T.openNow}${T.overdue?' · '+T.overdue+' tanesi 7 günden eski':''}</td><th>Ortalama çözüm</th><td>${T.avgHours!=null?T.avgHours+' saat':'—'}</td></tr></table>
+    <table class="pf-items"><thead><tr><th>Lokasyon</th><th>Açılan</th><th>Kapanan</th><th>Açık</th></tr></thead><tbody>${w.byLocation.map(r=>`<tr><td>${esc(r.name)}</td><td>${r.opened}</td><td>${r.closed}</td><td>${r.open}</td></tr>`).join('')}</tbody></table>
+    <table class="pf-items"><thead><tr><th>Sorumlu</th><th>Açılan</th><th>Kapanan</th><th>Açık</th></tr></thead><tbody>${w.byAssignee.map(r=>`<tr><td>${esc(r.name)}</td><td>${r.opened}</td><td>${r.closed}</td><td>${r.open}</td></tr>`).join('')}</tbody></table>
+    <table class="pf-items"><thead><tr><th>Kod</th><th>Başlık</th><th>Lokasyon</th><th>Müşteri</th><th>Durum</th><th>Açılış</th></tr></thead><tbody>${w.oldest.map(t=>`<tr><td class="mono">${esc(t.code)}</td><td>${esc(t.title)}</td><td>${esc(t.location_name||'')}</td><td>${esc(t.customer_name||'')}</td><td>${T_STATUS[t.status]}</td><td>${fd(t.created_at)}</td></tr>`).join('')||'<tr><td colspan="6">Açık kayıt yok</td></tr>'}</tbody></table></div>`,'Haftalık arıza raporu')}
+
 /* ürün geçmişi: tüm hareketler */
 async function historyModal(code){const m=modal({title:'Ürün geçmişi',wide:true,body:'<div class="empty small">Yükleniyor…</div>'});
   let d;try{d=await api('GET','/api/products/history/'+encodeURIComponent(code),undefined,{noCache:true})}catch(e){m.q('.mb').innerHTML=`<div class="empty">${esc(e.message)}</div>`;return}
@@ -1557,7 +1671,7 @@ let tkFilter=LS.get('sayim-tf',{kind:'',status:'aktif',mine:false,location:''});
 async function viewTickets(v){
   const q=new URLSearchParams();if(tkFilter.kind)q.set('kind',tkFilter.kind);if(tkFilter.status)q.set('status',tkFilter.status);if(tkFilter.mine)q.set('mine','1');if(tkFilter.location)q.set('location',tkFilter.location);
   const d=await api('GET','/api/tickets?'+q);
-  v.innerHTML=head('Arıza & Talep',`<button class="btn" id="t-xls">${ic('xls')} Excel</button><button class="btn" id="t-talep">${ic('plus')} Talep</button><button class="btn pri" id="t-ariza">${ic('plus')} Arıza</button>`)+`
+  v.innerHTML=head('Arıza & Talep',`<a class="btn" href="#/kayitlar/rapor">📊 Haftalık rapor</a><button class="btn" id="t-xls">${ic('xls')} Excel</button><button class="btn" id="t-talep">${ic('plus')} Talep</button><button class="btn pri" id="t-ariza">${ic('plus')} Arıza</button>`)+`
   <div class="toolbar"><div class="seg" id="t-kind">${[['','Tümü'],['ariza','Arıza'],['talep','Talep']].map(([k,l])=>`<button data-k="${k}" class="${tkFilter.kind===k?'on':''}">${l}</button>`).join('')}</div>
   <div class="seg" id="t-st">${[['aktif','Açık'],['kapali','Kapanan'],['','Tümü']].map(([k,l])=>`<button data-k="${k}" class="${tkFilter.status===k?'on':''}">${l}</button>`).join('')}</div>
   <select class="in" id="t-loc" style="width:auto;min-width:170px">${locOptions(tkFilter.location,'Tüm lokasyonlar',false)}</select>
@@ -1581,6 +1695,8 @@ function ticketForm(pre={},t){const isNew=!t;t=t||{kind:pre.kind||'ariza',priori
   <label class="f">Ürün adı<input class="in" name="product_name" value="${esc(t.product_name||'')}" id="tf-pn"></label></div>
   <div class="grid g2"><label class="f" id="tf-qtyl">Miktar<input class="in" name="qty" type="number" inputmode="decimal" step="any" value="${t.qty??''}"></label>
   <label class="f">Sorumlu<select class="in" name="assigned_to"><option value="">— Atanmadı —</option>${users.map(u=>`<option value="${u.id}"${t.assigned_to===u.id?' selected':''}>${esc(u.name)}</option>`).join('')}</select></label></div>
+  <div class="grid g2"><label class="f">Müşteri adı<input class="in" name="customer_name" value="${esc(t.customer_name||'')}" placeholder="Ürünü teslim alacak kişi"></label>
+  <label class="f">Müşteri telefonu<input class="in" name="customer_phone" type="tel" value="${esc(t.customer_phone||'')}"></label></div>
   <label class="f">Açıklama<textarea class="in" name="description" placeholder="">${esc(t.description||'')}</textarea></label>
   ${isNew?`<label class="f">Fotoğraf / belge<input class="in" type="file" id="tf-files" accept="image/*,application/pdf" multiple><span class="h">Telefonda kamerayla çekebilirsiniz (en fazla 8 MB)</span></label>`:''}
   </form>`,actions:`<button class="btn" data-c>Vazgeç</button><button class="btn pri" data-ok>${isNew?'Kaydı oluştur':'Kaydet'}</button>`});
@@ -1593,7 +1709,7 @@ function ticketForm(pre={},t){const isNew=!t;t=t||{kind:pre.kind||'ariza',priori
   m.q('[data-c]').onclick=()=>m.close();
   const btn=m.q('[data-ok]');
   const go=async()=>{const f=Object.fromEntries(new FormData(m.q('form')));f.kind=t.kind;if(!f.title.trim())return formErr(m,'Başlık yazın');btn.disabled=true;
-    try{let id;if(isNew){const r=await api('POST','/api/tickets',f);id=r.ticket.id;const files=m.q('#tf-files').files;for(const fl of files){try{await uploadFile(id,fl)}catch(e){toast(fl.name+': '+e.message,true)}}}
+    try{let id;if(isNew){const r=await api('POST','/api/tickets',f);id=r.ticket.id;setTimeout(()=>toast(`${r.ticket.code} oluşturuldu · fişini kayıt sayfasından yazdırabilirsiniz`),300);const files=m.q('#tf-files').files;for(const fl of files){try{await uploadFile(id,fl)}catch(e){toast(fl.name+': '+e.message,true)}}}
       else{await api('PATCH','/api/tickets/'+t.id,f);id=t.id}
       m.close();toast(isNew?(t.kind==='ariza'?'Arıza kaydı açıldı':'Talep oluşturuldu'):'Kaydedildi');refreshTicketBadge();
       if(isNew)location.hash='#/kayit/'+id;else TD.reload()}catch(e){btn.disabled=false;formErr(m,e.message)}};
@@ -1610,7 +1726,7 @@ const TD={id:null,v:null,
   onEvent(d){if(!this.id)return;if(d.type==='ticket-removed'&&d.ticketId===this.id){toast('Kayıt silindi',true);location.hash='#/kayitlar';return}if(d.type==='ticket'&&d.ticket.id===this.id&&!document.querySelector('.modal'))this.reload().catch(()=>{})},
   render(){const{ticket:t,events,files}=this.d;const v=this.v;setTitle(T_KIND[t.kind]+' #'+t.no);
     const EV={create:'kaydı oluşturdu',status:'durumu değiştirdi',change:'değişiklik yaptı',file:'dosya ekledi',comment:''};
-    v.innerHTML=`<div class="small muted"><a href="#/kayitlar">Arıza & Talep</a> / ${esc(T_KIND[t.kind])} #${t.no}</div>
+    v.innerHTML=`<div class="small muted"><a href="#/kayitlar">Arıza & Talep</a> / ${esc(T_KIND[t.kind])} #${t.no} · <b class="mono">${esc(t.code)}</b></div>
     <div class="page-head" style="margin-top:4px"><h1>${t.kind==='ariza'?'🔧':'📦'} ${esc(t.title)}</h1><span class="sp"></span><span class="pill ${T_STCLS[t.status]}" style="font-size:13.5px;padding:4px 12px">${T_STATUS[t.status]}</span>${t.priority!=='normal'?`<span class="pill ${T_PRCLS[t.priority]}" style="font-size:13.5px;padding:4px 12px">${T_PRIO[t.priority]}</span>`:''}</div>
     <div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(260px,340px);align-items:start" id="td-grid">
       <div class="grid">
@@ -1621,6 +1737,10 @@ const TD={id:null,v:null,
           <form id="td-cm" class="inrow" style="margin-top:14px;align-items:flex-end"><textarea class="in" placeholder="Yorum yazın…" style="min-height:46px" rows="1"></textarea><button class="btn pri">Gönder</button></form></div>
       </div>
       <div class="grid">
+        <div class="card pad tcode-card"><div class="small muted" style="font-weight:700">${t.kind==='ariza'?'ARIZA KODU':'TALEP KODU'}</div><div class="tcode">${esc(t.code)}</div>
+          ${t.delivery_id?`<div class="pill ok" style="margin:6px 0">✓ Teslim #${t.delivery_no||''} · ${fmtT(t.delivered_at)}</div>`:''}${t.customer_name?`<div class="small">👤 ${esc(t.customer_name)}${t.customer_phone?' · '+esc(t.customer_phone):''}</div>`:''}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"><button class="btn sm" id="td-slip">🖨️ ${t.kind==='ariza'?'Arıza fişi':'Talep fişi'}</button>
+          ${t.delivery_id?`<button class="btn sm" id="td-dform">🖨️ Teslim formu</button>`:can('teslim')&&t.status!=='iptal'?`<button class="btn sm pri" id="td-deliver">${ic('hand',16)} Müşteriye teslim et</button>`:''}</div></div>
         <div class="card pad"><div class="small muted" style="font-weight:700;margin-bottom:8px">DURUM</div><div style="display:flex;gap:6px;flex-wrap:wrap" id="td-st">${Object.entries(T_STATUS).map(([k,l])=>`<button class="btn sm ${t.status===k?'pri':''}" data-k="${k}">${l}</button>`).join('')}</div>
           <label class="f" style="margin-top:12px">Sorumlu<select class="in" id="td-as"><option value="">— Atanmadı —</option>${S.users.filter(u=>u.active||u.id===t.assigned_to).map(u=>`<option value="${u.id}"${t.assigned_to===u.id?' selected':''}>${esc(u.name)}</option>`).join('')}</select></label></div>
         <div class="card pad"><dl class="kv"><dt>Tür</dt><dd>${T_KIND[t.kind]}</dd><dt>Lokasyon</dt><dd>${esc(t.location_name||'—')}</dd>${t.product_name||t.barcode?`<dt>Ürün</dt><dd>${esc(t.product_name||'')}${t.barcode?`<div class="mono muted small">${esc(t.barcode)}</div>`:''}</dd>`:''}${t.qty!=null?`<dt>Miktar</dt><dd>${fmtN(t.qty)}</dd>`:''}<dt>Açan</dt><dd>${esc(t.created_by_name||'')}</dd><dt>Açılış</dt><dd>${fmtT(t.created_at)}</dd>${t.closed_at?`<dt>Kapanış</dt><dd>${fmtT(t.closed_at)}</dd>`:''}<dt>Güncelleme</dt><dd>${ago(t.updated_at)}</dd></dl>
@@ -1632,6 +1752,9 @@ const TD={id:null,v:null,
     $('td-cm').onsubmit=async e=>{e.preventDefault();const ta=e.target.querySelector('textarea');const text=ta.value.trim();if(!text)return;try{await api('POST',`/api/tickets/${t.id}/comments`,{text});ta.value='';await this.reload()}catch(er){fail(er)}};
     $('td-file').onchange=async e=>{for(const f of e.target.files){try{await uploadFile(t.id,f)}catch(er){toast(f.name+': '+er.message,true)}}await this.reload()};
     $('td-edit').onclick=()=>ticketForm({},t);
+    $('td-slip').onclick=()=>printSheet(ticketSlipHTML(t),t.kind==='ariza'?'Arıza kayıt fişi':'Talep fişi');
+    if($('td-dform'))$('td-dform').onclick=()=>printDelivery(t.delivery_id);
+    if($('td-deliver'))$('td-deliver').onclick=()=>{TS.setTicket(t);location.hash='#/teslim'};
     if($('td-del'))$('td-del').onclick=async()=>{if(!await confirmBox('Kayıt silinsin mi?',`${esc(T_KIND[t.kind])} #${t.no} ve tüm yorum/dosyaları kalıcı olarak silinecek.`,'Sil',true))return;try{await api('DELETE','/api/tickets/'+t.id);refreshTicketBadge();location.hash='#/kayitlar'}catch(er){fail(er)}};
   }};
 
@@ -1684,6 +1807,7 @@ async function viewSettings(v){
       <form class="form" id="mail-f"><label class="f">Bildirim adresleri<textarea class="in" name="notifyEmails" style="min-height:60px" placeholder="yonetici@firma.com, depo@firma.com">${esc(st.settings.notifyEmails)}</textarea><span class="h">Virgülle ayırın. Yeni arıza/talepler, durum değişiklikleri ve biten sayım raporları bu adreslere gider.</span></label>
       <label class="check"><input type="checkbox" name="mailOnTicket"${st.settings.mailOnTicket==='1'?' checked':''}> Yeni arıza / talep açılınca e-posta gönder</label>
       <label class="check"><input type="checkbox" name="mailOnTicketStatus"${st.settings.mailOnTicketStatus==='1'?' checked':''}> Durum değişince ve yorum gelince ilgililere e-posta gönder</label>
+      <label class="check"><input type="checkbox" name="mailWeeklyTickets"${st.settings.mailWeeklyTickets!=='0'?' checked':''}> Her pazartesi 08:30’da geçen haftanın arıza raporunu (Excel) gönder</label>
       <label class="check"><input type="checkbox" name="mailOnCountClose"${st.settings.mailOnCountClose==='1'?' checked':''}> Sayım bitince Excel raporunu e-postayla gönder</label>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label class="check"><input type="checkbox" name="dailyReport"${st.settings.dailyReport==='1'?' checked':''}> Gün sonu raporunu e-postayla gönder (her gece 00:30, Excel ekli; telefonların 00:00 aktarımı dahil)</label></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri">Kaydet</button><button type="button" class="btn" id="mail-test">Deneme e-postası</button><button type="button" class="btn" id="rep-now">Bugünün özetini şimdi gönder</button></div></form>
@@ -1696,7 +1820,7 @@ async function viewSettings(v){
   if(st){
     $('app-f').onsubmit=async e=>{e.preventDefault();try{await api('PUT','/api/settings',Object.fromEntries(new FormData(e.target)));toast('Kaydedildi')}catch(er){fail(er)}};
     $('bk').onclick=()=>download('/api/backup/excel');
-    $('mail-f').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);const f={notifyEmails:fd.get('notifyEmails')};for(const k of ['mailOnTicket','mailOnTicketStatus','mailOnCountClose','dailyReport'])f[k]=fd.has(k);try{await api('PUT','/api/settings',f);toast('Kaydedildi')}catch(er){fail(er)}};
+    $('mail-f').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);const f={notifyEmails:fd.get('notifyEmails')};for(const k of ['mailOnTicket','mailOnTicketStatus','mailOnCountClose','dailyReport','mailWeeklyTickets'])f[k]=fd.has(k);try{await api('PUT','/api/settings',f);toast('Kaydedildi')}catch(er){fail(er)}};
     $('mail-test').onclick=()=>{const m=modal({title:'Deneme e-postası',body:`<form class="form"><label class="f">Adres<input class="in" name="to" type="email" value="${esc(S.me.email)}" required autofocus></label></form>`,actions:`<button class="btn" data-c>Vazgeç</button><button class="btn pri" data-ok>Gönder</button>`});m.q('[data-c]').onclick=()=>m.close();
       const b=m.q('[data-ok]');b.onclick=async()=>{b.disabled=true;try{await api('POST','/api/mail/test',Object.fromEntries(new FormData(m.q('form'))));m.close();toast('Deneme e-postası gönderildi')}catch(er){b.disabled=false;formErr(m,er.message)}}};
     $('rep-now').onclick=async()=>{try{await api('POST','/api/report/send');toast('Özet gönderildi')}catch(er){fail(er)}};
