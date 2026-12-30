@@ -1575,7 +1575,7 @@ async function viewPerformance(v){const d0=new Date();d0.setHours(0,0,0,0);const
 function importCard(v){const el=document.createElement('div');v.appendChild(el);
   el.innerHTML=`<div class="card pad" style="margin:12px 0"><h3 style="font-size:16px;margin-bottom:6px">📥 Stok aktarımı (Excel)</h3>
     <p class="small muted" style="margin:0 0 10px">Envanter listenizi ürünleri ve adetleriyle birlikte içeri alır. Sütunlar: <b>Madde Kodu</b> (ya da Barkod), <b>Ürün Adı</b>, <b>Adet</b> (Envanter Toplam); varsa <b>Mağaza/Lokasyon</b>. Her lokasyon için “tamamlanmış sayım” oluşturulur, stok buradan başlar. Barkodu olmayan ürün madde koduyla açılır; gerçek barkodu ilk okutulduğunda kendiliğinden ona taşınır.</p>
-    <div class="inrow"><select class="in" id="im-loc"><option value="">Lokasyon dosyadan</option>${S.locations.filter(l=>l.active).map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select><button class="btn pri" id="im-pick">${ic('upload',18)} Excel seç</button></div>
+    <div class="inrow"><select class="in" id="im-loc"><option value="">Lokasyon: dosyadaki (yoksa yeni açılır)</option>${S.locations.filter(l=>l.active).map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select><button class="btn pri" id="im-pick">${ic('upload',18)} Excel seç</button></div>
     <input type="file" id="im-file" accept=".xlsx,.xls,.csv" hidden><div id="im-out" style="margin-top:10px"></div></div>`;
   const fi=el.querySelector('#im-file');el.querySelector('#im-pick').onclick=()=>fi.click();
   fi.onchange=async()=>{const f=fi.files[0];if(!f)return;const out=el.querySelector('#im-out');const loc=el.querySelector('#im-loc').value;out.innerHTML='<span class="small muted">Dosya okunuyor…</span>';

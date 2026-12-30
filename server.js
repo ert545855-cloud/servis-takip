@@ -487,7 +487,7 @@ const HEAD = {
 /* ---- stok / envanter aktarımı (yönetici): Excel'deki ürünler adetleriyle, lokasyon başına tamamlanmış bir sayım olarak girilir ---- */
 const IMP_HEAD = { barcode: HEAD.barcode, code: HEAD.code, name: HEAD.name, qty: /^(miktar|stok|stok miktarı|adet|qty|quantity|envanter|envanter toplam|envanter toplamı|mevcut|mevcut stok|toplam)$/, loc: /^(lokasyon|mağaza|mağaza adı|magaza|magaza adi|depo|şube|location)$/, price: HEAD.price, unit: HEAD.unit };
 async function parseStockImport(buf, defLoc) {
-  let rows; try { const wb = XLSX.read(buf, { type: 'buffer' }); rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }); } catch { throw Object.assign(new Error('Dosya okunamadı. Excel (.xlsx) ya da CSV yükleyin.'), { status: 400 }); }
+  let rows; try { const wb = XLSX.read(buf, { type: 'buffer' }); rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }); } catch { throw Object.assign(new Error('Dosya okunamadı. Excel (.xlsx) ya da CSV yükleyin.'), { status: 400 }); }
   const low = x => String(x).trim().toLocaleLowerCase('tr-TR');
   const hi = rows.findIndex(r => r.some(x => IMP_HEAD.qty.test(low(x))) && r.some(x => IMP_HEAD.barcode.test(low(x)) || IMP_HEAD.code.test(low(x))));
   if (hi < 0) throw Object.assign(new Error('Başlık satırında "Madde Kodu" (ya da "Barkod") ve "Adet" sütunları bulunamadı.'), { status: 400 });
@@ -496,10 +496,11 @@ async function parseStockImport(buf, defLoc) {
   for (let i = hi + 1; i < rows.length; i++) {
     const r = rows[i]; const code = map.code !== undefined ? trUpper(normCode(r[map.code])) : ''; let bc = map.barcode !== undefined ? normCode(r[map.barcode]) : '';
     if (!code && !bc) continue;
-    const q = num(String(r[map.qty]).replace(/\s/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'), NaN);
+    // sayı hücresi olduğu gibi; yazı ise Türkçe biçim (1.234,5)
+    const qv = r[map.qty]; const q = typeof qv === 'number' ? qv : num(String(qv).replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'), NaN);
     if (!Number.isFinite(q)) { problems.push(`Satır ${i + 1}: adet okunamadı (${code || bc})`); continue; }
     const ln = map.loc !== undefined ? String(r[map.loc] || '').trim() : ''; if (ln) lastLoc = ln;
-    const locName = ln || lastLoc || defLoc || '';
+    const locName = defLoc || ln || lastLoc || ''; // ekranda lokasyon seçildiyse hepsi oraya
     if (!bc && code) { const p = await one('SELECT barcode FROM products WHERE upper(code) = ?', code); bc = p ? p.barcode : code; }
     const g = groups.get(locName) || new Map(); groups.set(locName, g);
     const cur = g.get(bc); if (cur) { dupRows++; cur.qty = round3(cur.qty + q); continue; }
@@ -512,7 +513,7 @@ app.post('/api/admin/stock-import', wrap(auth), isAdmin, express.raw({ type: () 
   const { groups, problems, dupRows } = await parseStockImport(req.body, defLoc ? defLoc.name : '');
   const locs = []; let total = 0, rowsN = 0, newProducts = 0;
   for (const [name, g] of groups) {
-    const ex = name ? await one('SELECT * FROM locations WHERE lower(name) = ?', name.toLocaleLowerCase('tr-TR')) || await one('SELECT * FROM locations WHERE upper(name) = ?', trUpper(name)) : defLoc;
+    const ex = name ? (await all('SELECT * FROM locations')).find(l => trUpper(l.name).trim() === trUpper(name).trim()) : defLoc;
     let qty = 0; for (const it of g.values()) { qty += it.qty; if (!await one('SELECT 1 x FROM products WHERE barcode = ?', it.barcode)) newProducts++; }
     locs.push({ name: name || (defLoc ? defLoc.name : ''), exists: !!ex, location_id: ex ? ex.id : null, rows: g.size, qty: round3(qty) }); total += qty; rowsN += g.size;
   }
