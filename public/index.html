@@ -1571,6 +1571,25 @@ async function viewPerformance(v){const d0=new Date();d0.setHours(0,0,0,0);const
     <div class="pf-hours" title="Saatlere göre işlem">${u.hours.map((h,i)=>`<span style="height:${Math.round(4+h/max*36)}px;opacity:${h?1:.18}" title="${String(i).padStart(2,'0')}:00 · ${h} işlem"></span>`).join('')}</div><div class="pf-hl"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div></div>`).join('')}</div>`:'<div class="card empty">Kullanıcı yok.</div>'}
 
 /* ---------------- veritabanı ve yedekler (yönetici) ---------------- */
+/* yönetici: Excel'den ürünleri adetleriyle stoğa aktarma (lokasyon başına tamamlanmış sayım olarak) */
+function importCard(v){const el=document.createElement('div');v.appendChild(el);
+  el.innerHTML=`<div class="card pad" style="margin:12px 0"><h3 style="font-size:16px;margin-bottom:6px">📥 Stok aktarımı (Excel)</h3>
+    <p class="small muted" style="margin:0 0 10px">Envanter listenizi ürünleri ve adetleriyle birlikte içeri alır. Sütunlar: <b>Madde Kodu</b> (ya da Barkod), <b>Ürün Adı</b>, <b>Adet</b> (Envanter Toplam); varsa <b>Mağaza/Lokasyon</b>. Her lokasyon için “tamamlanmış sayım” oluşturulur, stok buradan başlar. Barkodu olmayan ürün madde koduyla açılır; gerçek barkodu ilk okutulduğunda kendiliğinden ona taşınır.</p>
+    <div class="inrow"><select class="in" id="im-loc"><option value="">Lokasyon dosyadan</option>${S.locations.filter(l=>l.active).map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select><button class="btn pri" id="im-pick">${ic('upload',18)} Excel seç</button></div>
+    <input type="file" id="im-file" accept=".xlsx,.xls,.csv" hidden><div id="im-out" style="margin-top:10px"></div></div>`;
+  const fi=el.querySelector('#im-file');el.querySelector('#im-pick').onclick=()=>fi.click();
+  fi.onchange=async()=>{const f=fi.files[0];if(!f)return;const out=el.querySelector('#im-out');const loc=el.querySelector('#im-loc').value;out.innerHTML='<span class="small muted">Dosya okunuyor…</span>';
+    const send=async dry=>{const r=await fetch(`/api/admin/stock-import?dry=${dry?1:0}${loc?'&location='+loc:''}`,{method:'POST',body:await f.arrayBuffer(),credentials:'same-origin'});const j=await r.json();if(!r.ok)throw new ApiErr(j.error||'Hata',r.status);return j};
+    try{const d=await send(true);
+      out.innerHTML=`<div class="card pad" style="background:var(--surface-2)"><b>${esc(f.name)}</b><div class="small" style="margin:6px 0">${fmtN(d.rows)} ürün · toplam <b>${fmtN(d.totalQty)}</b> adet · ${fmtN(d.newProducts)} yeni ürün${d.dupRows?` · ${d.dupRows} tekrar eden satır toplandı`:''}</div>
+        ${d.locations.map(l=>`<div class="small">📍 <b>${esc(l.name)}</b>: ${fmtN(l.rows)} ürün, ${fmtN(l.qty)} adet ${l.exists?'':'<span class="pill warn">yeni lokasyon açılacak</span>'}</div>`).join('')}
+        ${d.problemCount?`<div class="small" style="color:var(--warn);margin-top:6px">${d.problemCount} satır atlanacak: ${esc(d.problems.slice(0,5).join(' · '))}</div>`:''}
+        <div style="display:flex;gap:8px;margin-top:10px"><button class="btn" id="im-x">Vazgeç</button><button class="btn pri" id="im-go">Stoğa aktar</button></div></div>`;
+      out.querySelector('#im-x').onclick=()=>{out.innerHTML='';fi.value=''};
+      out.querySelector('#im-go').onclick=async()=>{if(!await confirmBox('Stok aktarılsın mı?',`${fmtN(d.rows)} ürün, ${fmtN(d.totalQty)} adet. Her lokasyon için tamamlanmış bir sayım oluşturulacak; o lokasyonun stoğu bu listeye eşitlenir.`,'Aktar'))return;
+        out.innerHTML='<span class="small muted">Aktarılıyor…</span>';try{const r=await send(false);fi.value='';ProdCache.at=0;await ProdCache.load(true);
+          out.innerHTML=`<div class="pill ok">✓ ${fmtN(r.rows)} ürün aktarıldı</div>${r.counts.map(c=>`<div class="small" style="margin-top:6px"><a href="#/sayim/${c.id}">Sayım #${c.no} · ${esc(c.location)}</a> · ${fmtN(c.rows)} ürün</div>`).join('')}`;toast('Stok aktarıldı')}catch(e){out.innerHTML=`<div class="err">${esc(e.message)}</div>`}}}
+    catch(e){out.innerHTML=`<div class="err">${esc(e.message)}</div>`;fi.value=''}}}
 /* yönetici: tüm verileri sıfırla (önce otomatik yedek) */
 function resetCard(v){const el=document.createElement('div');v.appendChild(el);
   el.innerHTML=`<div class="card pad" style="margin:12px 0;border-color:var(--bad)"><h3 style="font-size:16px;margin-bottom:6px;color:var(--bad)">⚠️ Tüm verileri sıfırla</h3>
@@ -1834,7 +1853,7 @@ async function viewSettings(v){
       const b=m.q('[data-ok]');b.onclick=async()=>{b.disabled=true;try{await api('POST','/api/mail/test',Object.fromEntries(new FormData(m.q('form'))));m.close();toast('Deneme e-postası gönderildi')}catch(er){b.disabled=false;formErr(m,er.message)}}};
     $('rep-now').onclick=async()=>{try{await api('POST','/api/report/send');toast('Özet gönderildi')}catch(er){fail(er)}};
   }
-  if(isAdmin()){bindUsers(v);backupCard($('bk-card'));resetCard(v)}
+  if(isAdmin()){bindUsers(v);backupCard($('bk-card'));importCard(v);resetCard(v)}
   api('GET','/api/day-closes').then(r=>{const el=$('dc-card');if(!el||!r.days.length)return;el.innerHTML=`<div class="card" style="margin-bottom:12px"><div style="padding:14px 16px 6px"><h3 style="font-size:16px">Gün sonu kayıtları</h3><p class="small muted" style="margin:4px 0 0">Her gece 00:30’da biten gün kapanır. Telefonlar 00:00’da bekleyen işlemleri aktarır; daha geç gelenler ertesi günün raporunda “geç aktarılan” olarak çıkar.</p></div><div class="list">${r.days.slice(0,7).map(d=>`<div class="row"><div class="main"><div class="ttl">${d.day.split('-').reverse().join('.')}</div><div class="sub"><span>${d.summary.deliveries||0} teslim · ${fmtN(d.summary.deliveredQty||0)} adet</span><span>${d.summary.counts||0} sayım</span>${d.summary.late?`<span>${d.summary.late} geç aktarılan</span>`:''}<span>${d.mailed?'e-posta gitti':'e-posta yok'}</span></div></div><button class="btn sm" data-day="${d.day}">${ic('xls',16)}</button></div>`).join('')}</div></div>`;el.querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>download('/api/excel/day/'+b.dataset.day))}).catch(()=>{});
 }
 function pendingCard(){const pend=S.users.filter(u=>u.status==='pending');const av=u=>`<div class="av-c">${esc(initials(u.name))}</div>`;

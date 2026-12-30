@@ -436,6 +436,21 @@ app.get('/api/products/barcode/:code', wrap(auth), wrap(async (req, res) => { co
 app.get('/api/products/all', wrap(auth), wrap(async (req, res) => res.json({ rows: (await all('SELECT barcode, code, name, price FROM products')).map(p => [p.barcode, p.code || '', p.name || '', p.price ?? null]), at: now() })));
 /* fiyat: "10.795", "10.795,50", "10795TL" gibi yazımları sayıya çevirir */
 function parsePrice(v) { if (v === undefined || v === null || v === '') return null; if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? round3(v) : null; let t = String(v).replace(/[^\d.,]/g, ''); if (!t) return null; if (/,\d{1,2}$/.test(t)) t = t.replace(/\./g, '').replace(',', '.'); else if (/\.\d{3}(\.|$)/.test(t)) t = t.replace(/\./g, ''); else t = t.replace(/,/g, ''); const n = Number(t); return Number.isFinite(n) && n >= 0 && n < 1e9 ? round3(n) : null; }
+/* madde koduyla açılmış ürünün (barkod yerine kod) gerçek barkodu gelince tüm kayıtları yeni barkoda taşı */
+async function rekeyBarcode(oldB, newB) {
+  await tx(async () => {
+    for (const t of ['count_items', 'count_expected']) {
+      for (const r of await all(`SELECT * FROM ${t} WHERE barcode = ?`, oldB)) {
+        const dup = await one(`SELECT id, qty FROM ${t} WHERE count_id = ? AND barcode = ?`, r.count_id, newB);
+        if (dup) { await run(`UPDATE ${t} SET qty = ? WHERE id = ?`, round3(Number(dup.qty) + Number(r.qty)), dup.id); await run(`DELETE FROM ${t} WHERE id = ?`, r.id); }
+        else await run(`UPDATE ${t} SET barcode = ? WHERE id = ?`, newB, r.id);
+      }
+    }
+    for (const t of ['count_log', 'stock_moves', 'delivery_items', 'receipt_items', 'tickets']) await run(`UPDATE ${t} SET barcode = ? WHERE barcode = ?`, newB, oldB);
+    await run('UPDATE products SET barcode = ?, updated_at = ? WHERE barcode = ?', newB, now(), oldB);
+  });
+  broadcast({ type: 'products' });
+}
 async function upsertProduct({ barcode, name, code, unit, category, price }, overwrite = true) {
   barcode = normCode(barcode); if (!barcode) return null;
   const ex = await one('SELECT * FROM products WHERE barcode = ?', barcode); const t = now();
@@ -446,6 +461,8 @@ async function upsertProduct({ barcode, name, code, unit, category, price }, ove
     await run('UPDATE products SET name = ?, code = ?, unit = ?, category = ?, price = ?, updated_at = ? WHERE id = ?', pick('name') || '', pick('code') || null, pick('unit') || 'Adet', pick('category') || null, newPrice ?? null, t, ex.id);
     return await one('SELECT * FROM products WHERE id = ?', ex.id);
   }
+  const C = trUpper(str(code, 60));
+  if (C && C !== barcode) { const ph = await one('SELECT * FROM products WHERE upper(code) = ? AND upper(barcode) = ?', C, C); if (ph) { await rekeyBarcode(ph.barcode, barcode); return await upsertProduct({ barcode, name, code, unit, category, price }, overwrite); } }
   const id = newId();
   await run('INSERT INTO products(id, barcode, code, name, unit, category, price, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)', id, barcode, trUpper(str(code, 60)) || null, str(name, 200), str(unit, 20) || 'Adet', str(category, 80) || null, parsePrice(price), t, t);
   return await one('SELECT * FROM products WHERE id = ?', id);
@@ -467,6 +484,62 @@ const HEAD = {
   category: /^(kategori|category|grup|ürün grubu)$/,
   price: /^(fiyat|satış fiyatı|satis fiyati|birim fiyat|price|nakit fiyat|tutar)$/,
 };
+/* ---- stok / envanter aktarımı (yönetici): Excel'deki ürünler adetleriyle, lokasyon başına tamamlanmış bir sayım olarak girilir ---- */
+const IMP_HEAD = { barcode: HEAD.barcode, code: HEAD.code, name: HEAD.name, qty: /^(miktar|stok|stok miktarı|adet|qty|quantity|envanter|envanter toplam|envanter toplamı|mevcut|mevcut stok|toplam)$/, loc: /^(lokasyon|mağaza|mağaza adı|magaza|magaza adi|depo|şube|location)$/, price: HEAD.price, unit: HEAD.unit };
+async function parseStockImport(buf, defLoc) {
+  let rows; try { const wb = XLSX.read(buf, { type: 'buffer' }); rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }); } catch { throw Object.assign(new Error('Dosya okunamadı. Excel (.xlsx) ya da CSV yükleyin.'), { status: 400 }); }
+  const low = x => String(x).trim().toLocaleLowerCase('tr-TR');
+  const hi = rows.findIndex(r => r.some(x => IMP_HEAD.qty.test(low(x))) && r.some(x => IMP_HEAD.barcode.test(low(x)) || IMP_HEAD.code.test(low(x))));
+  if (hi < 0) throw Object.assign(new Error('Başlık satırında "Madde Kodu" (ya da "Barkod") ve "Adet" sütunları bulunamadı.'), { status: 400 });
+  const map = {}; rows[hi].forEach((x, i) => { const h = low(x); for (const k in IMP_HEAD) if (map[k] === undefined && IMP_HEAD[k].test(h)) map[k] = i; });
+  const groups = new Map(); const problems = []; let dupRows = 0, lastLoc = '';
+  for (let i = hi + 1; i < rows.length; i++) {
+    const r = rows[i]; const code = map.code !== undefined ? trUpper(normCode(r[map.code])) : ''; let bc = map.barcode !== undefined ? normCode(r[map.barcode]) : '';
+    if (!code && !bc) continue;
+    const q = num(String(r[map.qty]).replace(/\s/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'), NaN);
+    if (!Number.isFinite(q)) { problems.push(`Satır ${i + 1}: adet okunamadı (${code || bc})`); continue; }
+    const ln = map.loc !== undefined ? String(r[map.loc] || '').trim() : ''; if (ln) lastLoc = ln;
+    const locName = ln || lastLoc || defLoc || '';
+    if (!bc && code) { const p = await one('SELECT barcode FROM products WHERE upper(code) = ?', code); bc = p ? p.barcode : code; }
+    const g = groups.get(locName) || new Map(); groups.set(locName, g);
+    const cur = g.get(bc); if (cur) { dupRows++; cur.qty = round3(cur.qty + q); continue; }
+    g.set(bc, { barcode: bc, code: code || null, name: map.name !== undefined ? str(r[map.name], 200) : '', qty: q, price: map.price !== undefined ? parsePrice(r[map.price]) : null, unit: map.unit !== undefined ? str(r[map.unit], 20) : '' });
+  }
+  return { groups, problems, dupRows, hasLocCol: map.loc !== undefined };
+}
+app.post('/api/admin/stock-import', wrap(auth), isAdmin, express.raw({ type: () => true, limit: '20mb' }), wrap(async (req, res) => {
+  const defLoc = req.query.location ? await one('SELECT * FROM locations WHERE id = ?', String(req.query.location)) : null;
+  const { groups, problems, dupRows } = await parseStockImport(req.body, defLoc ? defLoc.name : '');
+  const locs = []; let total = 0, rowsN = 0, newProducts = 0;
+  for (const [name, g] of groups) {
+    const ex = name ? await one('SELECT * FROM locations WHERE lower(name) = ?', name.toLocaleLowerCase('tr-TR')) || await one('SELECT * FROM locations WHERE upper(name) = ?', trUpper(name)) : defLoc;
+    let qty = 0; for (const it of g.values()) { qty += it.qty; if (!await one('SELECT 1 x FROM products WHERE barcode = ?', it.barcode)) newProducts++; }
+    locs.push({ name: name || (defLoc ? defLoc.name : ''), exists: !!ex, location_id: ex ? ex.id : null, rows: g.size, qty: round3(qty) }); total += qty; rowsN += g.size;
+  }
+  if (!rowsN) return res.status(400).json({ error: 'Dosyada aktarılacak ürün bulunamadı', problems });
+  if (locs.some(l => !l.name)) return res.status(400).json({ error: 'Dosyada lokasyon sütunu yok: aktarılacak lokasyonu seçin', needLocation: true });
+  const summary = { rows: rowsN, totalQty: round3(total), newProducts, locations: locs, dupRows, problems: problems.slice(0, 50), problemCount: problems.length };
+  if (req.query.dry === '1') return res.json({ dry: true, ...summary });
+  const t = now(); const created = [];
+  await tx(async () => {
+    for (const [name, g] of groups) {
+      let loc = locs.find(l => l.name === (name || (defLoc ? defLoc.name : '')));
+      let lid = loc.location_id;
+      if (!lid) { lid = newId(); await run('INSERT INTO locations(id, name, kind, active, created_at, created_by) VALUES(?,?,?,1,?,?)', lid, loc.name, /ma[gğ]aza/i.test(loc.name) ? 'magaza' : 'depo', t, req.user.id); loc.location_id = lid; }
+      for (const it of g.values()) await upsertProduct({ barcode: it.barcode, code: it.code, name: it.name, price: it.price, unit: it.unit }, false);
+      const id = newId(); const no = (await one('SELECT COALESCE(MAX(no), 0) + 1 n FROM counts')).n;
+      const title = str(req.query.name, 120) || `Envanter aktarımı · ${loc.name} · ${trDayOf(t)}`;
+      await run('INSERT INTO counts(id, no, name, location_id, status, note, created_by, created_at, updated_at, closed_at, closed_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)', id, no, title, lid, 'tamamlandi', 'Excel’den aktarıldı', req.user.id, t, t, t, req.user.id);
+      for (const it of g.values()) {
+        const p = await one('SELECT * FROM products WHERE barcode = ?', it.barcode);
+        await run('INSERT INTO count_items(id, count_id, barcode, code, name, unit, qty, scans, first_at, updated_at, last_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)', newId(), id, it.barcode, (p && p.code) || it.code, (p && p.name) || it.name || '', (p && p.unit) || 'Adet', it.qty, 0, t, t, req.user.name);
+      }
+      created.push({ id, no, name: title, location: loc.name, rows: g.size });
+    }
+  });
+  broadcast({ type: 'products' }); broadcast({ type: 'locations' });
+  res.json({ ok: true, ...summary, counts: created });
+}));
 app.post('/api/products/import', wrap(auth), need('katalog'), express.raw({ type: () => true, limit: '15mb' }), wrap(async (req, res) => {
   let rows;
   try { const wb = XLSX.read(req.body, { type: 'buffer' }); rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }); }
