@@ -39,7 +39,7 @@ const TABLES = {
   count_zones: `id ID PRIMARY KEY, count_id ID NOT NULL, name STR NOT NULL, user_id ID, status STR NOT NULL DEFAULT 'acik', sort INT NOT NULL DEFAULT 0, created_at BIG NOT NULL, done_at BIG, done_by ID`,
   count_expected: `count_id ID NOT NULL, barcode STR NOT NULL, code STR, name TEXT, qty NUM NOT NULL DEFAULT 0, price NUM, uploaded_at BIG NOT NULL, uploaded_by ID`,
   tickets: `id ID PRIMARY KEY, no INT NOT NULL, kind STR NOT NULL, title TEXT NOT NULL, description TEXT, location_id ID, barcode STR, product_name TEXT, qty NUM, priority STR NOT NULL DEFAULT 'normal', status STR NOT NULL DEFAULT 'acik',
-    created_by ID, assigned_to ID, created_at BIG NOT NULL, updated_at BIG NOT NULL, closed_at BIG, customer_name TEXT, customer_phone STR, delivery_id ID, delivered_at BIG`,
+    created_by ID, assigned_to ID, created_at BIG NOT NULL, updated_at BIG NOT NULL, closed_at BIG, customer_name TEXT, customer_phone STR, delivery_id ID, delivered_at BIG, fault_type STR`,
   ticket_events: `id AUTO, ticket_id ID NOT NULL, user_id ID, kind STR NOT NULL, text TEXT, at BIG NOT NULL`,
   files: `id ID PRIMARY KEY, ticket_id ID, mime STR NOT NULL, name TEXT, size INT NOT NULL, data BLOB NOT NULL, created_at BIG NOT NULL, created_by ID`,
   settings: '`key` STR PRIMARY KEY, value TEXT',
