@@ -485,7 +485,7 @@ const HEAD = {
   price: /^(fiyat|satış fiyatı|satis fiyati|birim fiyat|price|nakit fiyat|tutar)$/,
 };
 /* ---- stok / envanter aktarımı (yönetici): Excel'deki ürünler adetleriyle, lokasyon başına tamamlanmış bir sayım olarak girilir ---- */
-const IMP_HEAD = { barcode: HEAD.barcode, code: HEAD.code, name: HEAD.name, qty: /^(miktar|stok|stok miktarı|adet|qty|quantity|envanter|envanter toplam|envanter toplamı|mevcut|mevcut stok|toplam)$/, loc: /^(lokasyon|mağaza|mağaza adı|magaza|magaza adi|depo|şube|location)$/, price: HEAD.price, unit: HEAD.unit };
+const IMP_HEAD = { barcode: HEAD.barcode, code: HEAD.code, name: HEAD.name, qty: /^(miktar|stok|stok miktarı|adet|qty|quantity|envanter|envanter toplam|envanter toplamı|mevcut|mevcut stok|toplam)$/, loc: /^(lokasyon|mağaza|mağaza adı|magaza|magaza adi|depo|şube|location)$/, price: HEAD.price, unit: HEAD.unit, category: HEAD.category };
 async function parseStockImport(buf, defLoc) {
   let rows; try { const wb = XLSX.read(buf, { type: 'buffer' }); rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }); } catch { throw Object.assign(new Error('Dosya okunamadı. Excel (.xlsx) ya da CSV yükleyin.'), { status: 400 }); }
   const low = x => String(x).trim().toLocaleLowerCase('tr-TR');
@@ -504,7 +504,7 @@ async function parseStockImport(buf, defLoc) {
     if (!bc && code) { const p = await one('SELECT barcode FROM products WHERE upper(code) = ?', code); bc = p ? p.barcode : code; }
     const g = groups.get(locName) || new Map(); groups.set(locName, g);
     const cur = g.get(bc); if (cur) { dupRows++; cur.qty = round3(cur.qty + q); continue; }
-    g.set(bc, { barcode: bc, code: code || null, name: map.name !== undefined ? str(r[map.name], 200) : '', qty: q, price: map.price !== undefined ? parsePrice(r[map.price]) : null, unit: map.unit !== undefined ? str(r[map.unit], 20) : '' });
+    g.set(bc, { barcode: bc, code: code || null, name: map.name !== undefined ? str(r[map.name], 200) : '', qty: q, price: map.price !== undefined ? parsePrice(r[map.price]) : null, unit: map.unit !== undefined ? str(r[map.unit], 20) : '', category: map.category !== undefined ? str(r[map.category], 80) : '' });
   }
   return { groups, problems, dupRows, hasLocCol: map.loc !== undefined };
 }
@@ -528,13 +528,13 @@ async function stockImport(user, buf, { location, dry, name } = {}) {
       let loc = locs.find(l => l.name === (name || (defLoc ? defLoc.name : '')));
       let lid = loc.location_id;
       if (!lid) { lid = newId(); await run('INSERT INTO locations(id, name, kind, active, created_at, created_by) VALUES(?,?,?,1,?,?)', lid, loc.name, /ma[gğ]aza/i.test(loc.name) ? 'magaza' : 'depo', t, req.user.id); loc.location_id = lid; }
-      for (const it of g.values()) await upsertProduct({ barcode: it.barcode, code: it.code, name: it.name, price: it.price, unit: it.unit }, false);
+      for (const it of g.values()) await upsertProduct({ barcode: it.barcode, code: it.code, name: it.name, price: it.price, unit: it.unit, category: it.category }, false);
       const id = newId(); const no = (await one('SELECT COALESCE(MAX(no), 0) + 1 n FROM counts')).n;
       const title = str(req.query.name, 120) || `Envanter aktarımı · ${loc.name} · ${trDayOf(t)}`;
       await run('INSERT INTO counts(id, no, name, location_id, status, note, created_by, created_at, updated_at, closed_at, closed_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)', id, no, title, lid, 'tamamlandi', 'Excel’den aktarıldı', req.user.id, t, t, t, req.user.id);
       for (const it of g.values()) {
         const p = await one('SELECT * FROM products WHERE barcode = ?', it.barcode);
-        await run('INSERT INTO count_items(id, count_id, barcode, code, name, unit, qty, scans, first_at, updated_at, last_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)', newId(), id, it.barcode, (p && p.code) || it.code, (p && p.name) || it.name || '', (p && p.unit) || 'Adet', it.qty, 0, t, t, req.user.name);
+        await run('INSERT INTO count_items(id, count_id, barcode, code, name, unit, qty, scans, first_at, updated_at, last_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)', newId(), id, it.barcode, (p && p.code) || it.code, (p && p.name) || it.name || '', it.unit || (p && p.unit) || 'Adet', it.qty, 0, t, t, req.user.name);
       }
       created.push({ id, no, name: title, location: loc.name, rows: g.size });
     }
